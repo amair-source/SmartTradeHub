@@ -9,7 +9,7 @@ enum class Asset(
     val priceDecimals: Int
 ) {
     BTCUSDT("BTCUSDT", "BTC/USDT", "BINANCE", "", "BTCUSDT", 2),
-    XAUUSD("XAUUSD", "XAU/USD", "TWELVEDATA", "XAU/USD", "", 2),
+    XAUUSD("XAUUSD", "XAU/USD (PAXG)", "BINANCE", "", "PAXGUSDT", 2),
     EURUSD("EURUSD", "EUR/USD", "TWELVEDATA", "EUR/USD", "", 5);
 
     companion object {

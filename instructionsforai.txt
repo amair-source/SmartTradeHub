@@ -1,7 +1,7 @@
 ================================================================================
 SMARTTRADE HUB — AI AGENT INSTRUCTIONS / COMPLETE PROJECT MAP
 ================================================================================
-Last verified: 2027-01-01, v1.1.1 TwelveData resilience release (on 5ba7448).
+Last verified: 2027-01-01, v1.1.2 gold-via-PAXG changes pending commit (working tree, based on 6b3bf1f).
 Repository:    https://github.com/amair-source/SmartTradeHub.git
 Package:       com.smarttradehub.app
 Language:      Kotlin + Jetpack Compose (single Android module :app)
@@ -16,7 +16,7 @@ Language:      Kotlin + Jetpack Compose (single Android module :app)
    b) Update the "Last verified" line (date + commit hash if committed).
    c) If you add/remove a file, setting key, permission, secret, URL, DB column,
       notification id, or strategy, update the relevant section here.
-3. Line numbers below are accurate for v1.1.1 (on 5ba7448). They drift after edits —
+3. Line numbers below are accurate for v1.1.2 (on 5ba7448). They drift after edits —
    always search by the named symbol first, then verify surrounding line refs.
 4. Build + test after edits (see section 2):
      adev ./gradlew testDebugUnitTest assembleDebug --console=plain
@@ -27,7 +27,7 @@ Language:      Kotlin + Jetpack Compose (single Android module :app)
 --------------------------------------------------------------------------------
 Offline-first, single-user Android trading SIGNAL monitor (no trading, no
 accounts, no backend, no broker). It periodically fetches 1-minute candles for
-3 assets (BTC/USDT, XAU/USD, EUR/USD), computes indicators, runs enabled
+3 assets (BTC/USDT, XAU/USD via Binance PAXG/USDT, EUR/USD), computes indicators, runs enabled
 strategies, saves detected setups to a local SQLite trade history, shows local
 notifications, and has an AI chat tab that sends the latest market summary to a
 user-chosen AI provider (Gemini / OpenRouter / Groq / NVIDIA) and can extract a
@@ -61,7 +61,7 @@ LOCAL (AntiGem/Termux environment):
   - First build downloads Gradle 9.9.0 + deps into container /root/.gradle
     (~8 min). Incremental later ~40 s. Gradle daemon runs inside container.
   - APK output: app/build/outputs/apk/debug/app-debug.apk (~19 MB)
-  - Tests: 16 JUnit4 tests in app/src/test/.../CoreLogicTest.kt. XML results:
+  - Tests: 17 JUnit4 tests in app/src/test/.../CoreLogicTest.kt. XML results:
     app/build/test-results/testDebugUnitTest/, HTML report:
     app/build/reports/tests/testDebugUnitTest/index.html
   - Harmless build noise: "Unable to strip ... libandroidx.graphics.path.so
@@ -93,7 +93,7 @@ GRADLE / DEPENDENCY FACTS:
     2026.09.00, activityCompose 1.13.0, coreKtx 1.19.1, lifecycle 2.11.0,
     work 2.12.0, coroutines 1.11.0, composeIcons 1.7.8, junit 4.13.2.
   - app/build.gradle.kts: namespace/applicationId com.smarttradehub.app,
-    compileSdk 37, minSdk 26, targetSdk 37, versionCode 3, versionName "1.1.1",
+    compileSdk 37, minSdk 26, targetSdk 37, versionCode 4, versionName "1.1.2",
     Java 17 source/target, compose = true, release isMinifyEnabled = false
     (no ProGuard rules, no shrinker).
   - Dependencies: core-ktx, lifecycle-runtime-ktx, activity-compose, Compose BOM
@@ -111,7 +111,7 @@ APPLICATION ID / VERSIONING:
     app/build.gradle.kts lines 11-12 (bump both for releases).
 
 --------------------------------------------------------------------------------
-3. FILE MAP (all files tracked at v1.1.1)
+3. FILE MAP (all files tracked at v1.1.2)
 --------------------------------------------------------------------------------
 app/src/main/java/com/smarttradehub/app/
   DomainModels.kt        (41 L)  Asset enum, AiProvider enum, TradeRecord
@@ -138,7 +138,7 @@ app/src/main/res/values/strings.xml  app_name = "SmartTrade Hub"
 app/src/main/res/values/themes.xml   Theme.App parent
                                       android:Theme.Material.Light.NoActionBar
 app/src/main/res/drawable/ic_launcher.xml  simple green/white vector icon
-app/src/test/java/com/smarttradehub/app/CoreLogicTest.kt (194 L, 16 tests)
+app/src/test/java/com/smarttradehub/app/CoreLogicTest.kt (202 L, 17 tests)
 .github/workflows/android.yml (38 L)
 build.gradle.kts, settings.gradle.kts, gradle.properties,
 gradle/libs.versions.toml, gradle/wrapper/*, gradlew
@@ -233,7 +233,7 @@ PERSISTENCE SUMMARY (3 stores):
 ASSET (DomainModels.kt:3-19):
   enum Asset(id, label, source, tdSymbol, binanceSymbol, priceDecimals):
     BTCUSDT  "BTCUSDT" "BTC/USDT" source "BINANCE"    tdSymbol ""       binanceSymbol "BTCUSDT" decimals 2
-    XAUUSD   "XAUUSD"  "XAU/USD" source "TWELVEDATA" tdSymbol "XAU/USD" binanceSymbol ""        decimals 2
+    XAUUSD   "XAUUSD"  "XAU/USD (PAXG)" source "BINANCE" tdSymbol ""       binanceSymbol "PAXGUSDT" decimals 2
     EURUSD   "EURUSD"  "EUR/USD" source "TWELVEDATA" tdSymbol "EUR/USD" binanceSymbol ""        decimals 5
   Asset.find(id): Asset? exact match on id (null unknown).
   Asset.byId(id): find(id) ?: BTCUSDT (fallback BTC for unknown ids in history).
@@ -242,6 +242,14 @@ ASSET (DomainModels.kt:3-19):
   :310, service notification text BtcScannerService.kt:99, Dashboard footer text
   :388, AI system prompt mentions indicators AiChatClient.kt:41. History DB
   stores asset id + label so old rows work.
+  Gold source change (v1.1.2): TwelveData Basic/free does not include commodity
+  market data (XAU/USD is on COMMODITY exchange; pricing table says Commodities
+  market data Basic=No, Grow=Yes), causing HTTP 400 for free keys. XAUUSD now
+  uses Binance public klines PAXGUSDT (PAX Gold/USDT, 24/7 tokenized-gold proxy)
+  and is labeled "XAU/USD (PAXG)" for transparency. Only EURUSD calls TwelveData
+  now, which also cuts free-plan quota use to 1 request per scan. Old history
+  rows keep label "XAU/USD" (stored per row); id remains XAUUSD so parseSetup and
+  filters still work.
 
 AI PROVIDER (DomainModels.kt:21-26):
   enum AiProvider(label, endpoint, model):
@@ -320,7 +328,8 @@ MARKET CLIENT (MarketData.kt:45-287):
       dedupe (section 6). Empty -> "No valid candles returned".
   Tests: marketUrlsUseCorrectOneMinuteIntervals (CoreLogicTest.kt:154-167),
     twelveDataUrlEncodesApiKey (169-173), retryAfterHeaderParsesPositiveSecondsOnly
-    (175-183), transientTwelveDataStatusesAreRecognized (185-193).
+    (175-183), goldUsesBinancePaxgProxyWithoutTwelveDataKey (185-191),
+    transientTwelveDataStatusesAreRecognized (193-201).
   Note: assets still fetch in parallel; cache/cooldown maps are process-wide.
 
 INDICATORS (Indicators.kt:7-53) — pure Kotlin, shared by strategies + snapshot:
@@ -423,9 +432,10 @@ ANALYZER (BtcAnalyzer.kt):
     emaFast, emaSlow, fib618 (all String), signal, signalDetail, lastScan.
 
 runOnce(context, assets = Asset.entries): Boolean   (42-214, @Synchronized)
-  1) app=applicationContext; prefs; tdKey = KeyStore.getTwelveDataKey(app)
+  1) app=applicationContext; prefs; tdKeys = KeyStore.getTwelveDataKeyCandidates(app)
      ONCE per scan (advances TwelveData rotation index once; ALL TwelveData
-     assets in this scan use the SAME key). Reads prefs:
+     assets in this scan use the SAME ordered key list; now only EURUSD is
+     TwelveData, XAUUSD/BTCUSDT use Binance). Reads prefs:
        fib_window 40, vwap_period 24, ema_fast 8, ema_slow 21 (Int)
        sl_atr "1.5", tp_atr "3.0" (String -> toDoubleOrNull fallback defaults)
        enabled_strategies default "fib_vwap_ema" CSV -> trim -> nonblank -> Set
@@ -457,8 +467,8 @@ runOnce(context, assets = Asset.entries): Boolean   (42-214, @Synchronized)
           dedupe:
             candleBucket = (last candle openTime if >0 else now) / 60000
             dedupeKey = "${asset.id}:${direction}:$candleBucket"
-            (Binance -> candle open minute; TwelveData openTime=0 -> wall-clock
-            minute of the scan.)
+            (Binance BTC/XAU -> candle open minute; TwelveData EUR openTime=0 ->
+            wall-clock minute of the scan.)
           Writes signal=direction, detail=detail; if BTC also lastSignal,
           lastSignalDetail.
           lastAlert = prefs.getString(prefix+"last_alert","") (persisted value).
@@ -548,8 +558,8 @@ KEY STORE — KeyStore.kt (77 L), prefs file "smarttradehub_secure_keys"
     removing keys changes modulo list. TwelveData failover across keys and
     429/5xx retry/cooldown live in MarketClient (MarketData.kt:166-286).
   - No keys are bundled in repo/APK. User provides TwelveData (needed for
-    XAU/EUR) and at least one AI provider key (needed for AI Chat). BTC works
-    with no keys (Binance public).
+    EURUSD only) and at least one AI provider key (needed for AI Chat). BTC and
+    XAU (Binance PAXGUSDT) work with no keys (Binance public).
 
 SHARED PREFERENCES KEYS — file "scanner" (BtcScanEngine.PREFS):
   Seeded ONCE in MainActivity.seedDefaults (lines 992-1006, only if absent):
@@ -894,7 +904,7 @@ HistoryTab UI (MainActivity.kt:575-651):
   + reload. RiskBanner disclaimer at line 600. Source chips (602-606):
   ALL "All Sources", APP "App Scanner", CHATBOT "AI Chatbot". Second horizontal
   scroll row: asset chips (609) ALL/All Assets, BTCUSDT/BTC/USDT,
-  XAUUSD/XAU/USD, EURUSD/EUR/USD + direction chips (612) ALL/Any Dir, BUY/BUY,
+  XAUUSD/XAU/USD (PAXG), EURUSD/EUR/USD + direction chips (612) ALL/Any Dir, BUY/BUY,
   SELL/SELL. Empty state message. LazyColumn
   keyed by trade.id: direction color BUY green else red; decimals =
   Asset.byId(trade.assetId).priceDecimals; GtaoSurfaceCard; row assetLabel +
@@ -1184,7 +1194,7 @@ CHANGE MARKET DATA / HTTP:
   cooldown 60 s default, short Retry-After <=4 s retried once; all keys cooled
   returns "retry in Ns"; one failed key falls through to next key; 5xx retried
   once. TwelveData success cached 20 s per asset (TWELVEDATA_CACHE_MS) so
-  rapid manual scans don't burn credits. Tests at CoreLogicTest.kt:154-193.
+  rapid manual scans don't burn credits. Tests at CoreLogicTest.kt:154-201.
   Network runs on Dispatchers.IO in runOnce; MainActivity manual scan and
   service loop use it. All endpoints HTTPS; no API key for Binance.
 
@@ -1304,9 +1314,9 @@ KNOWN ISSUES / QUIRKS (documented, NOT fixed unless user asks):
   K2  Settings scanner Save/validation banner only rendered in API keys card
       (MainActivity.kt:900-902; set at 940/942/952).
   K3  batteryExempt not refreshed on resume (MainActivity.kt:126,203-206).
-  K4  TwelveData candles have openTime=0 -> XAU/EUR dedupe by wall-clock
+  K4  TwelveData candles have openTime=0 -> EURUSD dedupe by wall-clock
       minute instead of candle open minute (MarketData.kt:272-279,
-      BtcScanEngine.kt:159).
+      BtcScanEngine.kt:159). XAU (Binance PAXG) has openTime set.
   K5  buildMarketSummary includes stale price lines after fetch error because
       it checks price != "—" not status (BtcScanEngine.kt:239).
   K6  "Scan All Now" works even when scanner paused and does not reschedule
@@ -1339,6 +1349,18 @@ KNOWN ISSUES / QUIRKS (documented, NOT fixed unless user asks):
 --------------------------------------------------------------------------------
 15. CHANGE LOG OF THIS DOCUMENT (newest first)
 --------------------------------------------------------------------------------
+2027-01-01  v1.1.2 gold feed fix: TwelveData Basic/free excludes commodity
+            market data (XAU/USD), causing HTTP 400 on XAU/USD while EUR/USD
+            worked. XAUUSD now uses Binance public klines PAXGUSDT (PAX Gold /
+            USDT 24/7 gold proxy) and label "XAU/USD (PAXG)" (DomainModels.kt
+            line 12, same file length 41 L). HistoryTab chip label updated
+            MainActivity.kt:609 (same line count 1040 L; all refs unchanged).
+            Only EURUSD uses TwelveData now (1 credit/scan instead of 2).
+            README market-data/keys sections updated. CoreLogicTest.kt
+            194 -> 202 L, 16 -> 17 tests (goldUsesBinancePaxgProxyWithoutTwelveDataKey
+            lines 185-191; transient status test now 193-201). Version 1.1.2
+            (versionCode 4). MarketData.kt/KeyStore.kt/BtcScanEngine.kt files
+            unchanged (287/77/273 L).
 2027-01-01  v1.1.1 TwelveData resilience: MarketData.kt 140 -> 287 L.
             TwelveData supports multi-key failover (fetch(asset, apiKeys)), 429
             per-key cooldown (60 s default / Retry-After / short retry <=4 s),

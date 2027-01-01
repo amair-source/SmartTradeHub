@@ -182,6 +182,14 @@ class CoreLogicTest {
         assertNull(MarketClient.parseRetryAfterSeconds("Wed, 21 Oct 2015 07:28:00 GMT"))
     }
 
+    @Test fun goldUsesBinancePaxgProxyWithoutTwelveDataKey() {
+        assertEquals("BINANCE", Asset.XAUUSD.source)
+        assertEquals("PAXGUSDT", Asset.XAUUSD.binanceSymbol)
+        assertEquals("", Asset.XAUUSD.tdSymbol)
+        assertTrue(Asset.XAUUSD.label.contains("PAXG"))
+        assertTrue(MarketClient.binanceKlinesUrl(Asset.XAUUSD.binanceSymbol).toString().contains("symbol=PAXGUSDT&"))
+    }
+
     @Test fun transientTwelveDataStatusesAreRecognized() {
         assertTrue(MarketClient.isTransientTwelveDataStatus(429))
         assertTrue(MarketClient.isTransientTwelveDataStatus(500))

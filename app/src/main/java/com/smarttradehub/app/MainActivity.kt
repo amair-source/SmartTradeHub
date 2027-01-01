@@ -606,7 +606,7 @@ private fun HistoryTab(activity: ComponentActivity) {
         }
 
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("ALL" to "All Assets", "BTCUSDT" to "BTC/USDT", "XAUUSD" to "XAU/USD", "EURUSD" to "EUR/USD").forEach { (id, label) ->
+            listOf("ALL" to "All Assets", "BTCUSDT" to "BTC/USDT", "XAUUSD" to "XAU/USD (PAXG)", "EURUSD" to "EUR/USD").forEach { (id, label) ->
                 FilterChip(selected = assetFilter == id, onClick = { assetFilter = id; reload() }, label = { Text(label) })
             }
             listOf("ALL" to "Any Dir", "BUY" to "BUY", "SELL" to "SELL").forEach { (id, label) ->

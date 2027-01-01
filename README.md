@@ -9,11 +9,11 @@
 
 ---
 
-SmartTrade Hub is an offline-first Android signal monitor built with Kotlin and Jetpack Compose. It scans BTC/USDT, XAU/USD, and EUR/USD on 1-minute candles, runs configurable technical strategies, saves detected setups locally, sends local notifications, and includes an AI chat analyst.
+SmartTrade Hub is an offline-first Android signal monitor built with Kotlin and Jetpack Compose. It scans BTC/USDT, gold (`XAU/USD (PAXG)` — Binance PAXG/USDT gold proxy), and EUR/USD on 1-minute candles, runs configurable technical strategies, saves detected setups locally, sends local notifications, and includes an AI chat analyst.
 
 ## Features
 
-- **Parallel market scanner** — 3 assets scanned together on 1-minute candles (Binance for BTC/USDT, TwelveData for XAU/USD and EUR/USD).
+- **Parallel market scanner** — 3 assets scanned together on 1-minute candles (Binance public data for BTC/USDT and gold via PAXG/USDT, TwelveData for EUR/USD). Gold uses the PAXG/USDT tokenized-gold market as a 24/7 proxy for XAU/USD so it works without a paid TwelveData commodities plan.
 - **Strategies** — Fib/VWAP/EMA Confluence, Bollinger Mean Reversion, Breakout Momentum, RSI Extreme Reversal. Each signal includes fixed ATR-based stop loss and take profit (no trailing, no auto-trading).
 - **Background scanning** — foreground service with AlarmManager + WorkManager fallbacks, configurable 5/15/30/60 minute interval.
 - **Trade history** — local SQLite history of app signals and AI-suggested setups with asset/source/direction filters.
@@ -31,7 +31,7 @@ On first launch the app shows a mandatory disclaimer that must be accepted befor
 
 Open **Settings** in the app to enter:
 
-- **TwelveData API key(s)** — required for XAU/USD and EUR/USD market data (comma-separated keys rotate automatically). BTC/USDT uses Binance public data and needs no key.
+- **TwelveData API key(s)** — required for EUR/USD market data (comma-separated keys rotate automatically, with failover and rate-limit handling). BTC/USDT and gold (`XAU/USD (PAXG)`) use Binance public data and need no key.
 - **AI provider key(s)** — optional; required only for the AI Chat tab. One or more comma-separated keys per provider, plus optional model overrides.
 - **Scanner settings** — strategies, scan interval, SL/TP ATR multipliers, local notification toggle.
 
