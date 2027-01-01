@@ -43,7 +43,7 @@ object BtcScanEngine {
     fun runOnce(context: Context, assets: List<Asset> = Asset.entries): Boolean {
         val app = context.applicationContext
         val prefs = prefs(app)
-        val tdKey = KeyStore.getTwelveDataKey(app)
+        val tdKeys = KeyStore.getTwelveDataKeyCandidates(app)
         val fibWindow = prefs.getInt("fib_window", 40)
         val vwapPeriod = prefs.getInt("vwap_period", 24)
         val emaFast = prefs.getInt("ema_fast", 8)
@@ -66,7 +66,7 @@ object BtcScanEngine {
             assets.map { asset ->
                 async(Dispatchers.IO) {
                     try {
-                        val (candles, fetchStatus) = MarketClient.fetch(asset, tdKey)
+                        val (candles, fetchStatus) = MarketClient.fetch(asset, tdKeys)
                         if (fetchStatus != "OK" || candles.isEmpty()) {
                             MarketSnapshot(
                                 asset = asset,

@@ -1,7 +1,7 @@
 ================================================================================
 SMARTTRADE HUB — AI AGENT INSTRUCTIONS / COMPLETE PROJECT MAP
 ================================================================================
-Last verified: 2027-01-01, v1.1.0 disclaimer release (rebased on 5ba7448).
+Last verified: 2027-01-01, v1.1.1 TwelveData resilience release (on 5ba7448).
 Repository:    https://github.com/amair-source/SmartTradeHub.git
 Package:       com.smarttradehub.app
 Language:      Kotlin + Jetpack Compose (single Android module :app)
@@ -16,7 +16,7 @@ Language:      Kotlin + Jetpack Compose (single Android module :app)
    b) Update the "Last verified" line (date + commit hash if committed).
    c) If you add/remove a file, setting key, permission, secret, URL, DB column,
       notification id, or strategy, update the relevant section here.
-3. Line numbers below are accurate for v1.1.0 (on 5ba7448). They drift after edits —
+3. Line numbers below are accurate for v1.1.1 (on 5ba7448). They drift after edits —
    always search by the named symbol first, then verify surrounding line refs.
 4. Build + test after edits (see section 2):
      adev ./gradlew testDebugUnitTest assembleDebug --console=plain
@@ -61,7 +61,7 @@ LOCAL (AntiGem/Termux environment):
   - First build downloads Gradle 9.9.0 + deps into container /root/.gradle
     (~8 min). Incremental later ~40 s. Gradle daemon runs inside container.
   - APK output: app/build/outputs/apk/debug/app-debug.apk (~19 MB)
-  - Tests: 13 JUnit4 tests in app/src/test/.../CoreLogicTest.kt. XML results:
+  - Tests: 16 JUnit4 tests in app/src/test/.../CoreLogicTest.kt. XML results:
     app/build/test-results/testDebugUnitTest/, HTML report:
     app/build/reports/tests/testDebugUnitTest/index.html
   - Harmless build noise: "Unable to strip ... libandroidx.graphics.path.so
@@ -93,7 +93,7 @@ GRADLE / DEPENDENCY FACTS:
     2026.09.00, activityCompose 1.13.0, coreKtx 1.19.1, lifecycle 2.11.0,
     work 2.12.0, coroutines 1.11.0, composeIcons 1.7.8, junit 4.13.2.
   - app/build.gradle.kts: namespace/applicationId com.smarttradehub.app,
-    compileSdk 37, minSdk 26, targetSdk 37, versionCode 2, versionName "1.1.0",
+    compileSdk 37, minSdk 26, targetSdk 37, versionCode 3, versionName "1.1.1",
     Java 17 source/target, compose = true, release isMinifyEnabled = false
     (no ProGuard rules, no shrinker).
   - Dependencies: core-ktx, lifecycle-runtime-ktx, activity-compose, Compose BOM
@@ -111,11 +111,11 @@ APPLICATION ID / VERSIONING:
     app/build.gradle.kts lines 11-12 (bump both for releases).
 
 --------------------------------------------------------------------------------
-3. FILE MAP (all files tracked at v1.1.0)
+3. FILE MAP (all files tracked at v1.1.1)
 --------------------------------------------------------------------------------
 app/src/main/java/com/smarttradehub/app/
   DomainModels.kt        (41 L)  Asset enum, AiProvider enum, TradeRecord
-  MarketData.kt          (140 L) Candle, Signal, MarketSnapshot, MarketClient
+  MarketData.kt          (287 L) Candle, Signal, MarketSnapshot, MarketClient
   Indicators.kt          (53 L)  ema, rsi, rollingVwap, atr
   TradingStrategies.kt   (184 L) TradingStrategy iface, StrategyParams,
                                  Strategies registry/analyzeAll, 4 strategies
@@ -128,7 +128,7 @@ app/src/main/java/com/smarttradehub/app/
   BtcScannerWorker.kt    (29 L)  WorkManager fallback worker
   ScanAlarmReceiver.kt   (38 L)  AlarmManager broadcast fallback
   BootReceiver.kt        (21 L)  BOOT_COMPLETED / MY_PACKAGE_REPLACED restart
-  KeyStore.kt            (69 L)  SharedPreferences wrapper for API keys/models
+  KeyStore.kt            (77 L)  SharedPreferences wrapper for API keys/models
   TradeHistoryStore.kt   (117 L) SQLite trade history + TradeHistoryDb
   ChatHistoryStore.kt    (58 L)  SQLite chat sessions + messages
   AiChatClient.kt        (186 L) provider HTTP calls, prompt, parseSetup
@@ -138,12 +138,12 @@ app/src/main/res/values/strings.xml  app_name = "SmartTrade Hub"
 app/src/main/res/values/themes.xml   Theme.App parent
                                       android:Theme.Material.Light.NoActionBar
 app/src/main/res/drawable/ic_launcher.xml  simple green/white vector icon
-app/src/test/java/com/smarttradehub/app/CoreLogicTest.kt (167 L, 13 tests)
+app/src/test/java/com/smarttradehub/app/CoreLogicTest.kt (194 L, 16 tests)
 .github/workflows/android.yml (38 L)
 build.gradle.kts, settings.gradle.kts, gradle.properties,
 gradle/libs.versions.toml, gradle/wrapper/*, gradlew
-Repo docs added in v1.1.0: README.md (project overview + warning banner),
-DISCLAIMER.md (full risk disclaimer), instructionsforai.txt (this file).
+Repo docs added in v1.1.0 (README.md warning banner, DISCLAIMER.md full risk
+disclaimer) and instructionsforai.txt (this file).
 Untracked local additions: .gitignore, .antigem/run.json (and build outputs ignored).
 
 --------------------------------------------------------------------------------
@@ -262,35 +262,66 @@ CANDLE / SIGNAL / SNAPSHOT (MarketData.kt:9-42):
   MarketSnapshot(asset, candles, price, rsi, vwap, emaFast, emaSlow, fib618,
     swingHigh, swingLow, atr, signal, status, error="", strategyName="")
 
-MARKET CLIENT (MarketData.kt:44-140):
-  const BINANCE_INTERVAL = "1m"       (line 46)
-  const TWELVEDATA_INTERVAL = "1min"  (line 48; TwelveData rejects "1m" with 400)
-  const CANDLE_LIMIT = 200            (line 49)
-  fetch(asset, apiKey) (51-56): when asset.source: "BINANCE" ->
-    fetchBinance(symbol) else -> fetchTwelveData(tdSymbol, apiKey). Returns
-    Pair<List<Candle>, status> where status is "OK" or an error message.
-  binanceKlinesUrl(symbol) (58-59) / twelveDataUrl(symbol, apiKey) (61-64) are
-    internal URL builders (unit-tested in CoreLogicTest.marketUrlsUseCorrectOneMinuteIntervals).
-  errorMessage(code, body, provider) (66-73): extracts JSON "message" (fallback
-    raw body), trims, takes 160 chars -> "<Provider> HTTP <code>: <detail>"
-    (or just "HTTP <code>" when blank).
-  fetchBinance (75-100): GET binanceKlinesUrl(symbol); NO API KEY; connect/read
-    timeout 15 s; reads inputStream on 2xx else errorStream; non-2xx ->
+MARKET CLIENT (MarketData.kt:45-287):
+  const BINANCE_INTERVAL = "1m"       (line 47)
+  const TWELVEDATA_INTERVAL = "1min"  (line 49; TwelveData rejects "1m" with 400)
+  const CANDLE_LIMIT = 200            (line 50)
+  private consts (52-55): TIMEOUT_MS 15_000, TWELVEDATA_CACHE_MS 20_000,
+    DEFAULT_RATE_LIMIT_COOLDOWN_MS 60_000 (used as seconds), MAX_RETRY_AFTER_WAIT_MS 4_000.
+  state (57-70): private CachedCandles, TwelveDataAttempt; twelveDataCache
+    ConcurrentHashMap<assetId, CachedCandles>; keyCooldownUntil
+    ConcurrentHashMap<apiKey, epochMs> (in-memory per process).
+  fetch(asset, apiKey) (72-73) delegates to list overload.
+  fetch(asset, apiKeys) (75-91): "BINANCE" -> fetchBinance(symbol); else for
+    TwelveData: if cached success for asset.id is <=20 s old -> return cached
+    candles "OK" WITHOUT a network call (prevents rapid manual scans burning
+    quota). Otherwise fetchTwelveData(tdSymbol, apiKeys); cache successful result.
+  binanceKlinesUrl(symbol) (93-94) / twelveDataUrl(symbol, apiKey) (96-100)
+    internal URL builders; both symbol and apikey are URLEncoder-encoded
+    (apikey test in CoreLogicTest.twelveDataUrlEncodesApiKey).
+  parseRetryAfterSeconds(value) (102-103): positive Long seconds or null.
+  isTransientTwelveDataStatus(httpCode) (105-106): true for 429 and 500..599.
+  errorMessage(code, body, provider, retryAfterSeconds) (108-127): extracts
+    JSON "message" (fallback raw body), trims, 160 chars; blank-detail fallbacks
+    for 400 ("bad request (check symbol, interval and API key)") and 429
+    ("rate limit reached (wait for quota reset or add more API keys)"); format
+    "<Provider> HTTP <code>: <detail>", appends " (retry after Ns)" on 429 when
+    Retry-After header present and detail lacks "retry after".
+  fetchBinance (133-164): GET binanceKlinesUrl(symbol); NO API KEY; 15 s
+    timeouts; reads inputStream on 2xx else errorStream; non-2xx ->
     Pair(emptyList(), errorMessage(code, body, "Binance")); parses JSON array
     rows: [0]=openTime, [2]=high, [3]=low, [4]=close, [5]=volume. Empty array
     -> "Binance returned no candles". Binance returns oldest->newest, kept as
     is (last candle = current). openTime IS set (ms epoch).
-  fetchTwelveData (102-139): if apiKey.isBlank() -> Pair(emptyList(),
-    "Missing TwelveData API key"). GET twelveDataUrl(symbol, apiKey)
-    (interval=1min, outputsize=200); 15 s timeouts. non-2xx ->
-    errorMessage(code, body, "TwelveData"). JSON status != "ok" -> message
-    field or "TwelveData error". `values` is newest-first; iterates from last
-    downto 0 so result is oldest->newest. Parses high/low/close via
-    toDoubleOrNull, skips rows invalid or <=0; volume optional default 0.0.
-    Does NOT set openTime (stays 0L!) — important for dedupe (section 6).
-    Empty -> "No valid candles returned". No retry, no 429 rate-limit key
-    rotation logic here.
-  Note: fetching happens once per asset per scan in parallel; no caching.
+  fetchTwelveData(symbol, rawKeys) (166-231):
+    - trims/drops blanks/dedupes keys; empty -> "Missing TwelveData API key".
+    - filters out keys in keyCooldownUntil (now <= cooldown); if ALL cooled ->
+      returns "TwelveData HTTP 429: rate limit reached for all configured keys;
+      retry in Ns" without network.
+    - tries each ready key in order via fetchTwelveDataOnce. First "OK" wins
+      and clears that key's cooldown. On 429: sets cooldown (Retry-After seconds
+      or default 60 s, min 1 s); if Retry-After <= 4 s remembers one retry.
+      On 5xx remembers one immediate retry (last key). On 400/401/403/404 also
+      falls through to next key (so one invalid/limited key does not kill scan).
+    - after loop, retries the remembered key once (sleeps retryWaitMs for short
+      429; 0 for 5xx); success clears cooldown. If >1 key was tried, appends
+      " (tried N keys)" to final error.
+  fetchTwelveDataOnce(symbol, apiKey) (233-286):
+    - GET twelveDataUrl(symbol, apiKey); 15 s timeouts; captures Retry-After
+      header before disconnect; non-2xx -> TwelveDataAttempt(status=errorMessage,
+      httpCode=code, retryAfterSeconds=parsed).
+    - HTTP 2xx but JSON status != "ok": uses JSON "code" (fallback HTTP code)
+      and "message" (160 chars) -> "TwelveData HTTP <apiCode>: <message>";
+      httpCode=apiCode so 429 body-level errors also trigger cooldown/retry.
+    - JSON parse exception -> "TwelveData invalid response: ...".
+    - `values` newest-first; iterates last downto 0 so result oldest->newest.
+      Parses high/low/close via toDoubleOrNull, skips invalid/<=0; volume
+      optional default 0.0. Does NOT set openTime (stays 0L!) — important for
+      dedupe (section 6). Empty -> "No valid candles returned".
+  Tests: marketUrlsUseCorrectOneMinuteIntervals (CoreLogicTest.kt:154-167),
+    twelveDataUrlEncodesApiKey (169-173), retryAfterHeaderParsesPositiveSecondsOnly
+    (175-183), transientTwelveDataStatusesAreRecognized (185-193).
+  Note: assets still fetch in parallel; cache/cooldown maps are process-wide.
 
 INDICATORS (Indicators.kt:7-53) — pure Kotlin, shared by strategies + snapshot:
   ema(values, period) 8-15: period>=1 required; output seeded with values.first()
@@ -491,14 +522,18 @@ NOTIFICATIONS (notifySignal 250-272):
   - POST_NOTIFICATIONS runtime permission requested in MainActivity.onCreate
     for API 33+ (requestCode 1001, not the notification id).
 
-KEY STORE — KeyStore.kt (69 L), prefs file "smarttradehub_secure_keys"
+KEY STORE — KeyStore.kt (77 L), prefs file "smarttradehub_secure_keys"
   (PLAINTEXT SharedPreferences; NOT EncryptedSharedPreferences/Keystore despite
   the file name and "secure" wording; allowBackup=false prevents backup leak).
   - Keys are comma-separated lists; splitKeys trims, drops blanks.
   - TwelveData: "twelve_data_keys" (setTwelveDataKeys uses commit()),
-    rotation index "twelve_data_index" (getTwelveDataKey reads list, picks
-    keyList[index % size], increments index % size with apply()). Rotates once
-    per scanner runOnce, not per asset. getTwelveDataKeys returns raw CSV.
+    rotation index "twelve_data_index". getTwelveDataKeyCandidates (26-34)
+    reads split keys, advances index once, and returns all keys rotated to
+    start at the chosen key (keyList.drop(start)+take(start)) so MarketClient
+    can fail over to the next key on 400/401/403/429/5xx. getTwelveDataKey
+    (36-37) returns first candidate for compatibility. BtcScanEngine calls
+    getTwelveDataKeyCandidates ONCE per scan (not per asset).
+    getTwelveDataKeys returns raw CSV.
   - AI keys: "ai_keys_<PROVIDER_NAME>" (GEMINI/OPENROUTER/GROQ/NVIDIA) via
     setAiKeys/getAiKeys (commit()); rotation index "ai_keys_index_<PROVIDER>";
     getAiKey rotates per chat request; hasAiKeys checks non-empty WITHOUT
@@ -508,9 +543,10 @@ KEY STORE — KeyStore.kt (69 L), prefs file "smarttradehub_secure_keys"
     HTTP requests). setAiModel trims + commit.
   - selected provider: "selected_provider" default GEMINI; getSelectedProvider
     falls back to GEMINI on invalid value.
-  - No validation of keys, no retry with next key on 401/429, no delete/reset
-    helper (user clears text field + Save). Key rotation state persists across
-    app restarts; removing keys changes modulo list.
+  - No upfront validation of keys and no delete/reset helper (user clears
+    text field + Save). Key rotation state persists across app restarts;
+    removing keys changes modulo list. TwelveData failover across keys and
+    429/5xx retry/cooldown live in MarketClient (MarketData.kt:166-286).
   - No keys are bundled in repo/APK. User provides TwelveData (needed for
     XAU/EUR) and at least one AI provider key (needed for AI Chat). BTC works
     with no keys (Binance public).
@@ -1048,7 +1084,7 @@ ADD / EDIT AN ASSET:
   BtcScannerService.kt:99; footer :388. Notification id = 1001+ordinal
   (BtcScanEngine.kt:271) — watch collision with FOREGROUND_ID 1002.
   MarketClient.fetch routes any non-"BINANCE" source to TwelveData; add a
-  branch in MarketData.kt:48-53 + new fetch fn if adding a new source.
+  branch in MarketData.kt:75-91 + new fetch fn if adding a new source.
   Tests: add assets expectations if needed.
 
 ADD AN AI PROVIDER:
@@ -1086,12 +1122,12 @@ CHANGE DASHBOARD INDICATOR SNAPSHOT:
   buildSnapshot MUST keep passed signal (never compute its own).
 
 CHANGE CANDLE INTERVAL / LIMIT:
-  MarketData.kt:46-49 constants (BINANCE_INTERVAL "1m", TWELVEDATA_INTERVAL
-  "1min", CANDLE_LIMIT 200) used by URL builders at lines 58-64. Keep the
+  MarketData.kt:47-50 constants (BINANCE_INTERVAL "1m", TWELVEDATA_INTERVAL
+  "1min", CANDLE_LIMIT 200) used by URL builders at lines 93-100. Keep the
   provider interval strings distinct (TwelveData uses "1min"). Update dedupe
   bucket in BtcScanEngine.kt:159 (`60_000L`) to match interval, UI labels
   Dashboard :379 ("Parallel 1M • 200 candles") and strategy minimum candle
-  assumptions (60 etc), and tests (CoreLogicTest.kt:154-166) if needed.
+  assumptions (60 etc), and tests (CoreLogicTest.kt:154-167) if needed.
   Note strategies were tuned for 1m x 200 candles.
 
 CHANGE SCAN DEFAULTS / ADD SETTING:
@@ -1125,23 +1161,32 @@ CHANGE NOTIFICATIONS:
   intentionally if requested.
 
 CHANGE API KEYS / ROTATION / MODELS:
-  KeyStore.kt entire file (1-69; storage file name line 7, splitKeys 12-13,
-  TwelveData 15-29, AI keys 31-49, model override 51-60, provider 62-68).
+  KeyStore.kt entire file (1-77; storage file name line 7, splitKeys 12-13,
+  TwelveData 15-37 (getTwelveDataKeyCandidates 26-34, getTwelveDataKey 36-37),
+  AI keys 39-57, model override 60-68, provider 70-76).
   Settings UI MainActivity.kt:830-904; chat uses getAiKey MainActivity.kt:701
-  and getAiModel AiChatClient.kt:78/124; scanner uses getTwelveDataKey
-  BtcScanEngine.kt:46. Keys are plaintext SharedPreferences; adding real
-  encryption is a security upgrade needing migration of stored values.
+  and getAiModel AiChatClient.kt:78/124; scanner uses
+  getTwelveDataKeyCandidates BtcScanEngine.kt:46, then passes the list to
+  MarketClient.fetch(asset, tdKeys) BtcScanEngine.kt:69. Keys are plaintext
+  SharedPreferences; adding real encryption is a security upgrade needing
+  migration of stored values. To add a new provider, add KeyStore helpers +
+  Settings UI field/save + AiChatClient branch.
 
 CHANGE MARKET DATA / HTTP:
-  MarketData.kt:44-140. URL builders 58-64; error formatter 66-73; Binance
-  fetch/timeout/error/parsing 75-100; TwelveData fetch/timeout/error/status/
-  row parsing 102-139 (note openTime missing for TwelveData — set openTime
-  here if you also change dedupe). Non-OK status strings matter: contains
-  "Missing" -> status "NO KEY" (BtcScanEngine.kt:84). Error messages surface
-  provider + HTTP code + API JSON message (truncated to 160 chars), tested by
-  marketUrlsUseCorrectOneMinuteIntervals (CoreLogicTest.kt:154-166). Network
-  runs on Dispatchers.IO in runOnce; MainActivity manual scan and service loop
-  use it. All endpoints HTTPS; no API key for Binance.
+  MarketData.kt:45-287. URL builders 93-100; Retry-After/transient helpers
+  102-106; error formatter 108-127; Binance fetch/timeout/error/parsing
+  133-164; TwelveData multi-key failover/retry/cooldown 166-231; single-key
+  HTTP/JSON/row parsing 233-286 (note openTime missing for TwelveData — set
+  openTime here if you also change dedupe). Non-OK status strings matter:
+  contains "Missing" -> status "NO KEY" (BtcScanEngine.kt:84). Error messages
+  surface provider + HTTP code + API JSON message (truncated to 160 chars),
+  with 400/429 fallbacks and Retry-After suffix. 429 handling: per-key
+  cooldown 60 s default, short Retry-After <=4 s retried once; all keys cooled
+  returns "retry in Ns"; one failed key falls through to next key; 5xx retried
+  once. TwelveData success cached 20 s per asset (TWELVEDATA_CACHE_MS) so
+  rapid manual scans don't burn credits. Tests at CoreLogicTest.kt:154-193.
+  Network runs on Dispatchers.IO in runOnce; MainActivity manual scan and
+  service loop use it. All endpoints HTTPS; no API key for Binance.
 
 CHANGE AI CHAT / PROMPT / SETUP PARSING:
   Prompt + filtering + history window AiChatClient.kt:17,35-52; Gemini request
@@ -1216,10 +1261,12 @@ ADD UNIT TESTS:
    listener, Widgets/services (e.g. asset_<ID>_* strings, lastScan epoch string,
    enabled_strategies CSV). Renaming requires updating writer + reader +
    seedDefaults + listener + this doc.
-8. TwelveData rotation: getTwelveDataKey advances index on every call. runOnce
-   calls it ONCE per scan. Don't call it inside the per-asset loop unless you
-   intend per-asset rotation (would also desync which key gets used by XAU/EUR).
-   AI keys rotate per getAiKey call (one per chat send).
+8. TwelveData rotation: getTwelveDataKeyCandidates advances index on every
+   call and returns all keys in rotated order. runOnce calls it ONCE per scan
+   (BtcScanEngine.kt:46) and passes the same list to every asset fetch; do NOT
+   call it inside the per-asset loop. MarketClient falls back across all keys
+   on failures and keeps per-key 429 cooldowns + a 20 s successful-candle cache
+   in process memory (MarketData.kt:57-70). AI keys rotate per getAiKey call.
 9. Chat history filter removes messages starting "Error (" and "New chat
    started"; keep these prefixes if you change placeholder/error text, else
    they'll be sent back to the AI.
@@ -1258,7 +1305,7 @@ KNOWN ISSUES / QUIRKS (documented, NOT fixed unless user asks):
       (MainActivity.kt:900-902; set at 940/942/952).
   K3  batteryExempt not refreshed on resume (MainActivity.kt:126,203-206).
   K4  TwelveData candles have openTime=0 -> XAU/EUR dedupe by wall-clock
-      minute instead of candle open minute (MarketData.kt:110-117,
+      minute instead of candle open minute (MarketData.kt:272-279,
       BtcScanEngine.kt:159).
   K5  buildMarketSummary includes stale price lines after fetch error because
       it checks price != "—" not status (BtcScanEngine.kt:239).
@@ -1292,6 +1339,20 @@ KNOWN ISSUES / QUIRKS (documented, NOT fixed unless user asks):
 --------------------------------------------------------------------------------
 15. CHANGE LOG OF THIS DOCUMENT (newest first)
 --------------------------------------------------------------------------------
+2027-01-01  v1.1.1 TwelveData resilience: MarketData.kt 140 -> 287 L.
+            TwelveData supports multi-key failover (fetch(asset, apiKeys)), 429
+            per-key cooldown (60 s default / Retry-After / short retry <=4 s),
+            5xx one retry, HTTP-200 JSON error code handling, 400/429 fallback
+            messages + Retry-After suffix, 20 s successful-candle cache per
+            asset, URL-encoded apikey. KeyStore.kt 69 -> 77 L: added
+            getTwelveDataKeyCandidates (rotation order list, index advanced
+            once per scan); getTwelveDataKey kept as first-candidate wrapper.
+            BtcScanEngine.kt line count unchanged (273 L): line 46 now
+            getTwelveDataKeyCandidates, line 69 fetch(asset, tdKeys).
+            CoreLogicTest.kt 167 -> 194 L, 13 -> 16 tests (apikey encoding,
+            Retry-After parsing, transient statuses). Version 1.1.1
+            (versionCode 3). app/build.gradle.kts version bumped. No UI files
+            changed; all MainActivity line refs unchanged.
 2027-01-01  v1.1.0 rebased onto origin/main 5ba7448 (Fix TwelveData interval:
             use 1min instead of Binance 1m; surface API error messages).
             MarketData.kt 122 -> 140 L: constants split into BINANCE_INTERVAL

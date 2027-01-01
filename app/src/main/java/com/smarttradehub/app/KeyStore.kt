@@ -18,15 +18,23 @@ object KeyStore {
     fun getTwelveDataKeys(context: Context): String =
         prefs(context).getString("twelve_data_keys", "") ?: ""
 
-    fun getTwelveDataKey(context: Context): String {
+    /**
+     * Returns all configured TwelveData keys in rotation order, starting with the
+     * next key, and advances the rotation index once. Callers can try each key in
+     * order when one is rate-limited or rejected.
+     */
+    fun getTwelveDataKeyCandidates(context: Context): List<String> {
         val keyList = splitKeys(getTwelveDataKeys(context))
-        if (keyList.isEmpty()) return ""
+        if (keyList.isEmpty()) return emptyList()
         val prefs = prefs(context)
         val index = prefs.getInt("twelve_data_index", 0)
-        val key = keyList[index % keyList.size]
-        prefs.edit().putInt("twelve_data_index", (index + 1) % keyList.size).apply()
-        return key
+        val start = ((index % keyList.size) + keyList.size) % keyList.size
+        prefs.edit().putInt("twelve_data_index", (start + 1) % keyList.size).apply()
+        return keyList.drop(start) + keyList.take(start)
     }
+
+    fun getTwelveDataKey(context: Context): String =
+        getTwelveDataKeyCandidates(context).firstOrNull() ?: ""
 
     fun setAiKeys(context: Context, provider: AiProvider, keys: String) =
         prefs(context).edit().putString("ai_keys_${provider.name}", keys).commit()

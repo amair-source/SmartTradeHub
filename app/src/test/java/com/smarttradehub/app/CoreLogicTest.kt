@@ -161,7 +161,34 @@ class CoreLogicTest {
         assertTrue(twelve.contains("interval=1min&"))
         assertTrue(twelve.contains("outputsize=200"))
         assertTrue(twelve.contains("symbol=XAU%2FUSD"))
+        assertTrue(twelve.contains("apikey=testkey"))
         // TwelveData rejects "1m" with HTTP 400.
         assertFalse(twelve.contains("interval=1m&"))
+    }
+
+    @Test fun twelveDataUrlEncodesApiKey() {
+        val url = MarketClient.twelveDataUrl("EUR/USD", "key one&two").toString()
+        assertTrue(url.contains("apikey=key+one%26two"))
+        assertFalse(url.contains("apikey=key one&two"))
+    }
+
+    @Test fun retryAfterHeaderParsesPositiveSecondsOnly() {
+        assertEquals(12L, MarketClient.parseRetryAfterSeconds("12"))
+        assertEquals(3L, MarketClient.parseRetryAfterSeconds(" 3 "))
+        assertNull(MarketClient.parseRetryAfterSeconds(null))
+        assertNull(MarketClient.parseRetryAfterSeconds(""))
+        assertNull(MarketClient.parseRetryAfterSeconds("0"))
+        assertNull(MarketClient.parseRetryAfterSeconds("-5"))
+        assertNull(MarketClient.parseRetryAfterSeconds("Wed, 21 Oct 2015 07:28:00 GMT"))
+    }
+
+    @Test fun transientTwelveDataStatusesAreRecognized() {
+        assertTrue(MarketClient.isTransientTwelveDataStatus(429))
+        assertTrue(MarketClient.isTransientTwelveDataStatus(500))
+        assertTrue(MarketClient.isTransientTwelveDataStatus(503))
+        assertFalse(MarketClient.isTransientTwelveDataStatus(400))
+        assertFalse(MarketClient.isTransientTwelveDataStatus(401))
+        assertFalse(MarketClient.isTransientTwelveDataStatus(403))
+        assertFalse(MarketClient.isTransientTwelveDataStatus(200))
     }
 }
