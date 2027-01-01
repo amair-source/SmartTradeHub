@@ -42,7 +42,10 @@ data class MarketSnapshot(
 )
 
 object MarketClient {
-    const val CANDLE_INTERVAL = "1m"
+    /** Binance uses "1m" for one-minute candles. */
+    const val BINANCE_INTERVAL = "1m"
+    /** TwelveData uses "1min" for one-minute candles; "1m" is rejected with HTTP 400. */
+    const val TWELVEDATA_INTERVAL = "1min"
     const val CANDLE_LIMIT = 200
 
     fun fetch(asset: Asset, apiKey: String): Pair<List<Candle>, String> {
@@ -52,19 +55,35 @@ object MarketClient {
         }
     }
 
+    internal fun binanceKlinesUrl(symbol: String): URL =
+        URL("https://api.binance.com/api/v3/klines?symbol=$symbol&interval=$BINANCE_INTERVAL&limit=$CANDLE_LIMIT")
+
+    internal fun twelveDataUrl(symbol: String, apiKey: String): URL {
+        val encoded = URLEncoder.encode(symbol, "UTF-8")
+        return URL("https://api.twelvedata.com/time_series?symbol=$encoded&interval=$TWELVEDATA_INTERVAL&outputsize=$CANDLE_LIMIT&apikey=$apiKey")
+    }
+
+    private fun errorMessage(code: Int, body: String, provider: String): String {
+        val detail = try {
+            JSONObject(body).optString("message").ifBlank { body }
+        } catch (_: Exception) {
+            body
+        }.trim().take(160)
+        return if (detail.isBlank()) "HTTP $code" else "$provider HTTP $code: $detail"
+    }
+
     private fun fetchBinance(symbol: String): Pair<List<Candle>, String> {
-        val url = URL("https://api.binance.com/api/v3/klines?symbol=$symbol&interval=$CANDLE_INTERVAL&limit=$CANDLE_LIMIT")
-        val connection = url.openConnection() as HttpURLConnection
+        val connection = binanceKlinesUrl(symbol).openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
         connection.readTimeout = 15000
         connection.requestMethod = "GET"
         val code = connection.responseCode
-        if (code != 200) {
-            connection.disconnect()
-            return Pair(emptyList(), "HTTP $code")
-        }
-        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
         connection.disconnect()
+        if (code !in 200..299) {
+            return Pair(emptyList(), errorMessage(code, body, "Binance"))
+        }
         val rows = JSONArray(body)
         val candles = (0 until rows.length()).map { index ->
             val row = rows.getJSONArray(index)
@@ -76,24 +95,23 @@ object MarketClient {
                 openTime = row.optLong(0, 0L)
             )
         }
+        if (candles.isEmpty()) return Pair(emptyList(), "Binance returned no candles")
         return Pair(candles, "OK")
     }
 
     private fun fetchTwelveData(symbol: String, apiKey: String): Pair<List<Candle>, String> {
         if (apiKey.isBlank()) return Pair(emptyList(), "Missing TwelveData API key")
-        val encoded = URLEncoder.encode(symbol, "UTF-8")
-        val url = URL("https://api.twelvedata.com/time_series?symbol=$encoded&interval=$CANDLE_INTERVAL&outputsize=$CANDLE_LIMIT&apikey=$apiKey")
-        val connection = url.openConnection() as HttpURLConnection
+        val connection = twelveDataUrl(symbol, apiKey).openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
         connection.readTimeout = 15000
         connection.requestMethod = "GET"
         val code = connection.responseCode
-        if (code != 200) {
-            connection.disconnect()
-            return Pair(emptyList(), "HTTP $code")
-        }
-        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
         connection.disconnect()
+        if (code !in 200..299) {
+            return Pair(emptyList(), errorMessage(code, body, "TwelveData"))
+        }
         val json = JSONObject(body)
         if (json.optString("status") != "ok") {
             val msg = json.optString("message", "TwelveData error")

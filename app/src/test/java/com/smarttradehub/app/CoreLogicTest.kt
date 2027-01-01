@@ -150,4 +150,18 @@ class CoreLogicTest {
         assertEquals(Asset.BTCUSDT, Asset.byId("UNKNOWN"))
         assertFalse(Asset.entries.isEmpty())
     }
+
+    @Test fun marketUrlsUseCorrectOneMinuteIntervals() {
+        val binance = MarketClient.binanceKlinesUrl("BTCUSDT").toString()
+        assertTrue(binance.contains("interval=1m&"))
+        assertTrue(binance.contains("limit=200"))
+        assertFalse(binance.contains("interval=1min"))
+
+        val twelve = MarketClient.twelveDataUrl("XAU/USD", "testkey").toString()
+        assertTrue(twelve.contains("interval=1min&"))
+        assertTrue(twelve.contains("outputsize=200"))
+        assertTrue(twelve.contains("symbol=XAU%2FUSD"))
+        // TwelveData rejects "1m" with HTTP 400.
+        assertFalse(twelve.contains("interval=1m&"))
+    }
 }
