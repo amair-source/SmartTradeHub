@@ -1,0 +1,1318 @@
+================================================================================
+SMARTTRADE HUB — AI AGENT INSTRUCTIONS / COMPLETE PROJECT MAP
+================================================================================
+Last verified: 2027-01-01, v1.1.0 disclaimer release (rebased on 5ba7448).
+Repository:    https://github.com/amair-source/SmartTradeHub.git
+Package:       com.smarttradehub.app
+Language:      Kotlin + Jetpack Compose (single Android module :app)
+
+--------------------------------------------------------------------------------
+0. MANDATORY RULE FOR EVERY AI AGENT EDITING THIS PROJECT
+--------------------------------------------------------------------------------
+1. Read this file BEFORE changing anything.
+2. After EVERY edit (code, resources, Gradle, workflow, anything):
+   a) Update this file: what changed, new behavior, and NEW LINE NUMBERS for
+      every section/symbol whose lines moved or whose logic changed.
+   b) Update the "Last verified" line (date + commit hash if committed).
+   c) If you add/remove a file, setting key, permission, secret, URL, DB column,
+      notification id, or strategy, update the relevant section here.
+3. Line numbers below are accurate for v1.1.0 (on 5ba7448). They drift after edits —
+   always search by the named symbol first, then verify surrounding line refs.
+4. Build + test after edits (see section 2):
+     adev ./gradlew testDebugUnitTest assembleDebug --console=plain
+5. Never break the invariants in section 12 without updating tests + this doc.
+
+--------------------------------------------------------------------------------
+1. WHAT THE APP IS
+--------------------------------------------------------------------------------
+Offline-first, single-user Android trading SIGNAL monitor (no trading, no
+accounts, no backend, no broker). It periodically fetches 1-minute candles for
+3 assets (BTC/USDT, XAU/USD, EUR/USD), computes indicators, runs enabled
+strategies, saves detected setups to a local SQLite trade history, shows local
+notifications, and has an AI chat tab that sends the latest market summary to a
+user-chosen AI provider (Gemini / OpenRouter / Groq / NVIDIA) and can extract a
+trade setup from the reply and save it to the same history.
+
+No API keys, passwords, or keystores are in the repo. Users type their own API
+keys in Settings; they are stored in plain SharedPreferences on the device.
+The only network calls are: Binance public klines, TwelveData time_series,
+and the selected AI provider chat endpoint. No analytics, ads, telemetry.
+
+--------------------------------------------------------------------------------
+2. BUILD / TEST ENVIRONMENT (THIS MACHINE + CI)
+--------------------------------------------------------------------------------
+LOCAL (AntiGem/Termux environment):
+  - Raw Termux has JDK 21 + aapt2 but NO Android SDK and NO gradle. Do NOT run
+    ./gradlew directly in Termux.
+  - Use the provided wrapper `adev` (Termux -> Ubuntu proot container, root,
+    HOME=/root inside container). It provides JAVA_HOME JDK 21, ANDROID_HOME=
+    /root/android-sdk, platform-tools/adb, sdkmanager, Node, Flutter.
+  - Container SDK has: platforms/android-36, platforms/android-37.0 (matches
+    compileSdk 37), build-tools 36.0.0, ndk-strip (linux-x86_64 binaries).
+  - /root/.gradle/gradle.properties (container, NOT in repo) sets
+    android.aapt2FromMavenOverride=/data/data/ai.antigem/files/usr/bin/aapt2
+    (Termux arm64 aapt2). This causes a harmless experimental-option warning.
+  - Keep the project in Termux home; container sees it via bind mount.
+  - Commands (run from repo root):
+      adev './gradlew testDebugUnitTest assembleDebug --console=plain'
+      adev ./gradlew assembleDebug --console=plain
+      adev ./gradlew testDebugUnitTest --console=plain
+      adev ./gradlew installDebug          # needs a device + adb
+  - First build downloads Gradle 9.9.0 + deps into container /root/.gradle
+    (~8 min). Incremental later ~40 s. Gradle daemon runs inside container.
+  - APK output: app/build/outputs/apk/debug/app-debug.apk (~19 MB)
+  - Tests: 13 JUnit4 tests in app/src/test/.../CoreLogicTest.kt. XML results:
+    app/build/test-results/testDebugUnitTest/, HTML report:
+    app/build/reports/tests/testDebugUnitTest/index.html
+  - Harmless build noise: "Unable to strip ... libandroidx.graphics.path.so
+    ... packaging them as they are" (x86/x86_64 .so + x86_64 llvm-strip).
+  - gradlew must be executable (`chmod +x gradlew`); git stores it 100644 and
+    CI does chmod +x. Locally it is currently chmod +x (shows as M gradlew).
+  - adev-new template generates .antigem/run.json with Run-panel commands; we
+    added one manually (build, tests, build+install+open, install+open,
+    termux-open install, logcat). Also added .gitignore (build dirs, .gradle,
+    .kotlin, local.properties, .idea, etc.).
+
+CI (.github/workflows/android.yml):
+  - Trigger: push to main ONLY (no PR trigger, no manual dispatch).
+  - runs-on ubuntu-latest; JDK 17 temurin via actions/setup-java@v5 with
+    gradle cache; actions/checkout@v5.
+  - Steps: chmod +x gradlew -> decode signing keystore (if secret exists) ->
+    ./gradlew testDebugUnitTest -> ./gradlew assembleDebug (with signing env)
+    -> actions/upload-artifact@v5 uploads app-debug (path
+    app/build/outputs/apk/debug/app-debug.apk).
+  - CI runs with JDK 17, local container JDK 21; both work.
+
+GRADLE / DEPENDENCY FACTS:
+  - Gradle wrapper: gradle-9.9.0-bin.zip, sha256 pinned in
+    gradle/wrapper/gradle-wrapper.properties, retries=6/retryBackOffMs=10000.
+  - AGP 9.5.1 with BUILT-IN KOTLIN. Do NOT add org.jetbrains.kotlin.android.
+    Root build.gradle.kts declares android.application + kotlin.compose
+    (apply false). kotlin.compose plugin 2.4.21 must match Compose compiler.
+  - Versions (gradle/libs.versions.toml): agp 9.5.1, kotlin 2.4.21, composeBom
+    2026.09.00, activityCompose 1.13.0, coreKtx 1.19.1, lifecycle 2.11.0,
+    work 2.12.0, coroutines 1.11.0, composeIcons 1.7.8, junit 4.13.2.
+  - app/build.gradle.kts: namespace/applicationId com.smarttradehub.app,
+    compileSdk 37, minSdk 26, targetSdk 37, versionCode 2, versionName "1.1.0",
+    Java 17 source/target, compose = true, release isMinifyEnabled = false
+    (no ProGuard rules, no shrinker).
+  - Dependencies: core-ktx, lifecycle-runtime-ktx, activity-compose, Compose BOM
+    (ui, ui-graphics, ui-tooling-preview, material3, material-icons-core,
+    material-icons-extended), work-runtime-ktx, coroutines-android, junit;
+    debugImplementation ui-tooling.
+  - settings.gradle.kts: google() + mavenCentral(), FAIL_ON_PROJECT_REPOS,
+    rootProject.name "SmartTradeHub", include(":app").
+  - gradle.properties: -Xmx2g, UTF-8, android.useAndroidX=true,
+    kotlin.code.style=official.
+  - No buildConfig flag; no flavors; no local.properties needed (ANDROID_HOME).
+
+APPLICATION ID / VERSIONING:
+  - applicationId = namespace = com.smarttradehub.app. versionCode/Name in
+    app/build.gradle.kts lines 11-12 (bump both for releases).
+
+--------------------------------------------------------------------------------
+3. FILE MAP (all files tracked at v1.1.0)
+--------------------------------------------------------------------------------
+app/src/main/java/com/smarttradehub/app/
+  DomainModels.kt        (41 L)  Asset enum, AiProvider enum, TradeRecord
+  MarketData.kt          (140 L) Candle, Signal, MarketSnapshot, MarketClient
+  Indicators.kt          (53 L)  ema, rsi, rollingVwap, atr
+  TradingStrategies.kt   (184 L) TradingStrategy iface, StrategyParams,
+                                 Strategies registry/analyzeAll, 4 strategies
+  BtcAnalyzer.kt         (89 L)  analyze() wrapper, buildSnapshot(), confidence
+  BtcScanEngine.kt       (273 L) runOnce scan+publish+dedupe+history+notify,
+                                 readAssetStates, buildMarketSummary, fmt
+  DisclaimerUi.kt        (172 L) Disclaimers object (text constants),
+                                 DisclaimerGate dialog, RiskBanner, RiskDisclaimerCard
+  BtcScannerService.kt   (166 L) foreground service, scan loop, alarm sched
+  BtcScannerWorker.kt    (29 L)  WorkManager fallback worker
+  ScanAlarmReceiver.kt   (38 L)  AlarmManager broadcast fallback
+  BootReceiver.kt        (21 L)  BOOT_COMPLETED / MY_PACKAGE_REPLACED restart
+  KeyStore.kt            (69 L)  SharedPreferences wrapper for API keys/models
+  TradeHistoryStore.kt   (117 L) SQLite trade history + TradeHistoryDb
+  ChatHistoryStore.kt    (58 L)  SQLite chat sessions + messages
+  AiChatClient.kt        (186 L) provider HTTP calls, prompt, parseSetup
+  MainActivity.kt        (1040 L) ALL Compose UI + Activity + scheduling glue
+app/src/main/AndroidManifest.xml (51 L)
+app/src/main/res/values/strings.xml  app_name = "SmartTrade Hub"
+app/src/main/res/values/themes.xml   Theme.App parent
+                                      android:Theme.Material.Light.NoActionBar
+app/src/main/res/drawable/ic_launcher.xml  simple green/white vector icon
+app/src/test/java/com/smarttradehub/app/CoreLogicTest.kt (167 L, 13 tests)
+.github/workflows/android.yml (38 L)
+build.gradle.kts, settings.gradle.kts, gradle.properties,
+gradle/libs.versions.toml, gradle/wrapper/*, gradlew
+Repo docs added in v1.1.0: README.md (project overview + warning banner),
+DISCLAIMER.md (full risk disclaimer), instructionsforai.txt (this file).
+Untracked local additions: .gitignore, .antigem/run.json (and build outputs ignored).
+
+--------------------------------------------------------------------------------
+4. HIGH-LEVEL RUNTIME ARCHITECTURE
+--------------------------------------------------------------------------------
+Single process, no DI framework, no ViewModel/Navigation — one Activity with a
+4-tab Compose UI (selectedTab int state in SmartTradeApp):
+  0 Dashboard | 1 History | 2 AI Chat | 3 Settings
+Backend logic is Kotlin `object`s + SQLiteOpenHelper + SharedPreferences, all
+synchronous/blocking and called from Dispatchers.IO or service coroutine.
+
+SCANNING / SCHEDULING (3 redundant triggers, all funnel into
+BtcScanEngine.runOnce which is @Synchronized so they never run simultaneously
+in the process):
+  1. PRIMARY: BtcScannerService foreground service (specialUse FGS). Loop:
+       while active: interval = intervalMinutes() (5..60, default 15)
+         BtcScanEngine.runOnce(all assets)
+         scheduleNextAlarm(); refreshNotification(); delay(interval*60000)
+     Started by MainActivity.startScanner() (and again every Activity onCreate
+     if prefs scanner_running=true), BootReceiver, ScanAlarmReceiver, Worker.
+  2. BACKUP ALARM: AlarmManager setAndAllowWhileIdle(RTC_WAKEUP, now+interval,
+     PendingIntent broadcast -> ScanAlarmReceiver, requestCode 42, action
+     "com.smarttradehub.app.action.SCAN_ALARM"). Re-armed by service after each
+     scan and by receiver itself. In ScanAlarmReceiver:
+       - scanner_running false -> do nothing
+       - service_alive false -> try BtcScannerService.start(context) (which
+         scans immediately); on exception runOnce() + scheduleNextAlarm()
+       - service_alive true -> only scheduleNextAlarm() (no direct scan)
+     Uses goAsync() + fresh CoroutineScope(Dispatchers.IO), finishes pending
+     in finally.
+  3. BACKUP WORKMANAGER: unique periodic work "btc_scanner", BtcScannerWorker,
+     interval = prefs interval_minutes.coerceAtLeast(15) min, constraint
+     NetworkType.CONNECTED, ExistingPeriodicWorkPolicy.UPDATE. Worker:
+       - scanner_running false -> success (no scan)
+       - service_alive true -> success (no scan)
+       - else runOnce(all); if still scanner_running && !service_alive try
+         BtcScannerService.start() catch ignore (Android 12+ background FGS
+         restrictions); return success if anyOk else retry.
+  - MainActivity.startScanner(context, prefs) = BtcScannerService.start() +
+    enqueueUniquePeriodicWork("btc_scanner", UPDATE).
+  - MainActivity.stopScanner(context) = BtcScannerService.stop() (stopService,
+    cancelAlarm, service_alive=false) + WorkManager.cancelUniqueWork.
+  - prefs "scanner_running" (default true seeded) is the user's ON/OFF switch;
+    "service_alive" is runtime state written by the service.
+  - Android 12+ background FGS start may throw; caught in receiver/worker/boot
+    (worker keeps scanning on its own; boot sets service_alive=false).
+  - DASHBOARD MANUAL "Scan All Now" calls runOnce(all) directly on IO, updates
+    UI, does NOT touch service/alarm/worker and works even if scanner paused.
+  - Changing interval in Settings saves prefs then calls onIntervalChanged ->
+    if running, startScanner() again (re-invokes service onStartCommand ->
+    startLoop cancels old loopJob and starts a new loop = immediate rescan;
+    alarm re-armed; WorkManager UPDATE).
+  - Opening MainActivity while scanner_running=true always calls
+    startScanner() -> startForegroundService -> service restarts loop and
+    scans immediately (in addition to any loop already running, because the
+    old loopJob is cancelled first).
+  - Android 14+ startForeground uses FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+    manifest declares service foregroundServiceType="specialUse" and
+    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+    android:value="Continuous Bitcoin market signal scanner"/>.
+  - Manifest receivers: ScanAlarmReceiver exported=false; BootReceiver
+    exported=true with BOOT_COMPLETED + MY_PACKAGE_REPLACED filters.
+
+MANIFEST (app/src/main/AndroidManifest.xml) exact content summary:
+  permissions (lines 4-10): INTERNET, POST_NOTIFICATIONS, FOREGROUND_SERVICE,
+    FOREGROUND_SERVICE_SPECIAL_USE, RECEIVE_BOOT_COMPLETED,
+    REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, WAKE_LOCK.
+  <application> (12-19): allowBackup=false, fullBackupContent=false,
+    icon=@drawable/ic_launcher, label=@string/app_name, supportsRtl=true,
+    theme=@style/Theme.App (no android:name Application class).
+  MainActivity (.MainActivity) exported=true, MAIN + LAUNCHER intent-filter.
+  BtcScannerService exported=false, foregroundServiceType=specialUse + property.
+  ScanAlarmReceiver exported=false (no intent filter).
+  BootReceiver exported=true, filters BOOT_COMPLETED + MY_PACKAGE_REPLACED.
+
+PERSISTENCE SUMMARY (3 stores):
+  A) SharedPreferences file "scanner"           (BtcScanEngine.prefs) settings
+     + latest scan UI state (see section 7 for every key).
+  B) SharedPreferences file "smarttradehub_secure_keys" (KeyStore) API keys,
+     rotation indexes, model overrides, selected provider (plaintext).
+  C) SQLite "trade_history.db" v2 (TradeHistoryDb) table trades.
+     SQLite "chat_sessions.db" v2 (ChatHistoryStore) tables sessions/messages.
+
+--------------------------------------------------------------------------------
+5. ASSETS, MARKET DATA, INDICATORS, STRATEGIES
+--------------------------------------------------------------------------------
+ASSET (DomainModels.kt:3-19):
+  enum Asset(id, label, source, tdSymbol, binanceSymbol, priceDecimals):
+    BTCUSDT  "BTCUSDT" "BTC/USDT" source "BINANCE"    tdSymbol ""       binanceSymbol "BTCUSDT" decimals 2
+    XAUUSD   "XAUUSD"  "XAU/USD" source "TWELVEDATA" tdSymbol "XAU/USD" binanceSymbol ""        decimals 2
+    EURUSD   "EURUSD"  "EUR/USD" source "TWELVEDATA" tdSymbol "EUR/USD" binanceSymbol ""        decimals 5
+  Asset.find(id): Asset? exact match on id (null unknown).
+  Asset.byId(id): find(id) ?: BTCUSDT (fallback BTC for unknown ids in history).
+  Adding an asset: add enum entry here; UI loops Asset.entries except hardcoded
+  strings: HistoryTab asset filter chips MainActivity.kt:609, Dashboard subtitle
+  :310, service notification text BtcScannerService.kt:99, Dashboard footer text
+  :388, AI system prompt mentions indicators AiChatClient.kt:41. History DB
+  stores asset id + label so old rows work.
+
+AI PROVIDER (DomainModels.kt:21-26):
+  enum AiProvider(label, endpoint, model):
+    GEMINI     "Gemini"     https://generativelanguage.googleapis.com/v1beta/models
+                            gemini-2.5-flash-lite
+    OPENROUTER "OpenRouter" https://openrouter.ai/api/v1/chat/completions
+                            openrouter/free
+    GROQ       "Groq"       https://api.groq.com/openai/v1/chat/completions
+                            llama-3.3-70b-versatile
+    NVIDIA     "NVIDIA"     https://integrate.api.nvidia.com/v1/chat/completions
+                            meta/llama-3.1-405b-instruct
+  Selected provider stored in KeyStore ("selected_provider"), default GEMINI.
+  Model override per provider can replace `model` (KeyStore.getAiModel).
+
+CANDLE / SIGNAL / SNAPSHOT (MarketData.kt:9-42):
+  Candle(high, low, close, volume, openTime=0L)  -- no open field stored.
+  Signal(direction "BUY"/"SELL", entry, stopLoss, takeProfit, confidence 0..1, rsi)
+  MarketSnapshot(asset, candles, price, rsi, vwap, emaFast, emaSlow, fib618,
+    swingHigh, swingLow, atr, signal, status, error="", strategyName="")
+
+MARKET CLIENT (MarketData.kt:44-140):
+  const BINANCE_INTERVAL = "1m"       (line 46)
+  const TWELVEDATA_INTERVAL = "1min"  (line 48; TwelveData rejects "1m" with 400)
+  const CANDLE_LIMIT = 200            (line 49)
+  fetch(asset, apiKey) (51-56): when asset.source: "BINANCE" ->
+    fetchBinance(symbol) else -> fetchTwelveData(tdSymbol, apiKey). Returns
+    Pair<List<Candle>, status> where status is "OK" or an error message.
+  binanceKlinesUrl(symbol) (58-59) / twelveDataUrl(symbol, apiKey) (61-64) are
+    internal URL builders (unit-tested in CoreLogicTest.marketUrlsUseCorrectOneMinuteIntervals).
+  errorMessage(code, body, provider) (66-73): extracts JSON "message" (fallback
+    raw body), trims, takes 160 chars -> "<Provider> HTTP <code>: <detail>"
+    (or just "HTTP <code>" when blank).
+  fetchBinance (75-100): GET binanceKlinesUrl(symbol); NO API KEY; connect/read
+    timeout 15 s; reads inputStream on 2xx else errorStream; non-2xx ->
+    Pair(emptyList(), errorMessage(code, body, "Binance")); parses JSON array
+    rows: [0]=openTime, [2]=high, [3]=low, [4]=close, [5]=volume. Empty array
+    -> "Binance returned no candles". Binance returns oldest->newest, kept as
+    is (last candle = current). openTime IS set (ms epoch).
+  fetchTwelveData (102-139): if apiKey.isBlank() -> Pair(emptyList(),
+    "Missing TwelveData API key"). GET twelveDataUrl(symbol, apiKey)
+    (interval=1min, outputsize=200); 15 s timeouts. non-2xx ->
+    errorMessage(code, body, "TwelveData"). JSON status != "ok" -> message
+    field or "TwelveData error". `values` is newest-first; iterates from last
+    downto 0 so result is oldest->newest. Parses high/low/close via
+    toDoubleOrNull, skips rows invalid or <=0; volume optional default 0.0.
+    Does NOT set openTime (stays 0L!) — important for dedupe (section 6).
+    Empty -> "No valid candles returned". No retry, no 429 rate-limit key
+    rotation logic here.
+  Note: fetching happens once per asset per scan in parallel; no caching.
+
+INDICATORS (Indicators.kt:7-53) — pure Kotlin, shared by strategies + snapshot:
+  ema(values, period) 8-15: period>=1 required; output seeded with values.first()
+    for ALL entries; alpha=2/(period+1); out[i]=v[i]*alpha+out[i-1]*(1-alpha).
+    Empty -> emptyList.
+  rsi(values, period) 17-32: period>=1; output list seeded 50.0; from index
+    `period` to end uses SIMPLE average gain/loss over last `period` deltas
+    (not Wilder smoothing); avgLoss==0 -> 100.0 else 100-100/(1+(gain/period)/
+    avgLoss). Values before index `period` stay 50.0. Empty -> emptyList.
+  rollingVwap(candles, period) 34-42: for each i window = last min(period,i+1)
+    candles; typical=(H+L+C)/3; if sum(volume)<=0 -> mean typical; else
+    volume-weighted mean typical.
+  atr(candles, period) 44-52: empty/1 candle -> 0.0; takes last `period` candles
+    (start=max(1,size-period)); each true range = max(H-L, |H-prevClose|,
+    |L-prevClose|); returns arithmetic average. Strategies floor ATR at
+    close*0.0005.
+
+STRATEGIES (TradingStrategies.kt):
+  interface TradingStrategy (8-12): id, label, analyze(candles, params): Signal?
+  data class StrategyParams (14-21) defaults:
+    fibWindow=40, vwapPeriod=24, emaFastPeriod=8, emaSlowPeriod=21,
+    stopAtrMultiplier=1.5, targetAtrMultiplier=3.0
+  object Strategies (23-50):
+    all (24-29) = fixed list, THIS ORDER IS PRIORITY:
+      1) FibVwapEmaStrategy()        id "fib_vwap_ema"       label "Fib/VWAP/EMA Confluence"
+      2) BollingerReversionStrategy() id "bollinger_reversion" label "Bollinger Mean Reversion"
+      3) BreakoutMomentumStrategy()   id "breakout_momentum"   label "Breakout Momentum"
+      4) RsiExtremeStrategy()         id "rsi_extreme"         label "RSI Extreme Reversal"
+    byId(id)
+    analyzeAll(candles, enabledIds: Set<String>, params) (38-49):
+      loops `all` in order, SKIPS ids not in enabledIds, returns
+      Pair(signal, strategy.label) for the FIRST non-null signal; else
+      (null, null). Disabled strategies are never evaluated. Order of enabledIds
+      set / settings CSV does NOT affect priority.
+  All strategies use fixed SL/TP computed at signal time from ATR*multipliers;
+  no trailing stop, no TP/SL hit tracking, no position sizing.
+  Shared guards: current close <=0 -> null.
+  FibVwapEmaStrategy (52-82):
+    needs candles.size >= max(60, emaSlowPeriod+5) && fibWindow >= 10.
+    RSI14 over closes; prev=rsi[last-1], curr=rsi[last].
+    vwap=rollingVwap(vwapPeriod).last; fastEma=ema(fastPeriod).last;
+    slowEma=ema(slowPeriod).last.
+    recent = last fibWindow candles; swingHigh=max high; swingLow=min low;
+    fib618 = swingHigh - (swingHigh-swingLow)*0.618.
+    inFibZone: close >= swingLow && close <= fib618*1.02.
+    BUY (line 72): fastEma>slowEma && close>vwap && inFibZone &&
+      prevRsi<=30 && currRsi>30.
+    SELL (line 73): fastEma<slowEma && close<vwap &&
+      close>=fib618*0.98 && close<=swingHigh && prevRsi>=70 && currRsi<70.
+    atr=ATR14 floor close*0.0005; stop=close -/+ atr*stopAtr; target=close +/- atr*targetAtr.
+    confidence=min(1, BtcAnalyzer.baseConfidence(currRsi) +
+      BtcAnalyzer.volumeConfidenceBonus(candles)); Signal.rsi=currRsi.
+  BollingerReversionStrategy (84-119):
+    needs size>=50; last 20 closes mean, population stddev (divide N);
+    stddev<=0 -> null. close < mean-2*sd -> BUY; > mean+2*sd -> SELL.
+    confidence=min(1, 0.5 + |close-mean|/(sd*6.0)); RSI14 last; ATR14 floor;
+    SL/TP = ATR * params multipliers.
+  BreakoutMomentumStrategy (121-153):
+    needs size>=30; recent = candles.dropLast(1).takeLast(max(1,fibWindow))
+    (excludes current candle); high=max high, low=min low.
+    avgVol = average volume of last 20 candles (includes current).
+    volBoost=0.1 if avgVol>0 && last.volume > avgVol*1.2 else 0.
+    BUY if close > high + atr*0.2; SELL if close < low - atr*0.2.
+    confidence=min(1, 0.55+volBoost); SL/TP ATR multipliers; rsi=RSI14 last.
+  RsiExtremeStrategy (155-184):
+    needs size>=40; prev=rsi[last-1], curr=rsi[last].
+    BUY if prev<=25 && curr>prev; SELL if prev>=75 && curr<prev.
+    confidence fixed 0.65; SL/TP ATR multipliers; rsi=curr.
+  Tests for strategy selection: CoreLogicTest.analyzeAllOnlyUsesEnabledStrategies
+  and fibStrategyProducesBuySignalOnEngineeredCross.
+
+ANALYZER (BtcAnalyzer.kt):
+  analyze(...) (9-20): convenience wrapper that runs ONLY FibVwapEmaStrategy
+    with given params. Used by tests/one-offs; scanner does NOT use it (scanner
+    uses Strategies.analyzeAll).
+  buildSnapshot(asset, candles, signal, strategyName, fibWindow=40,
+    vwapPeriod=24, emaFastPeriod=8, emaSlowPeriod=21, stopAtr=1.5, targetAtr=3.0,
+    status="OK", error="") (27-78):
+    - NEVER computes a signal. It stores passed `signal`/`strategyName` as-is.
+      (Invariant tested by buildSnapshotKeepsStrategySignalInsteadOfRecomputingItsOwn.)
+    - If candles.size < max(60, emaSlowPeriod+5) || fibWindow < 10: returns
+      snapshot with price=last close or 0.0, rsi=50, vwap=price, emaFast=price,
+      emaSlow=price, fib618=price, swingHigh=price, swingLow=price, atr=0,
+      passed signal/status/error/strategyName.
+    - Else computes: closes, current last, RSI14 last, rollingVwap(vwapPeriod)
+      last, EMA fast/slow last, recent last fibWindow high/low, fib618 as above,
+      ATR14 floored at current.close*0.0005; price=current.close.
+  volumeConfidenceBonus (80-85): last candle volume vs avg of last 20 volumes;
+    avg<=0 or current.volume<=0 -> 0; else min(0.25, max(0, vol/avg-1)/4).
+  baseConfidence(rsi) (87-88): min(1, 0.5 + min(0.25, |rsi-50|/100)).
+
+--------------------------------------------------------------------------------
+6. SCAN ENGINE — BtcScanEngine.kt (273 L)
+--------------------------------------------------------------------------------
+  consts (30-32): PREFS="scanner", CHANNEL_SIGNALS="btc_signals",
+    DEFAULT_DETAIL="Monitoring Fib 61.8% + VWAP + EMA 8/21".
+  prefs(context) = applicationContext.getSharedPreferences(PREFS, MODE_PRIVATE).
+  data class AssetUiState (14-27): asset, price, status, error, rsi, vwap,
+    emaFast, emaSlow, fib618 (all String), signal, signalDetail, lastScan.
+
+runOnce(context, assets = Asset.entries): Boolean   (42-214, @Synchronized)
+  1) app=applicationContext; prefs; tdKey = KeyStore.getTwelveDataKey(app)
+     ONCE per scan (advances TwelveData rotation index once; ALL TwelveData
+     assets in this scan use the SAME key). Reads prefs:
+       fib_window 40, vwap_period 24, ema_fast 8, ema_slow 21 (Int)
+       sl_atr "1.5", tp_atr "3.0" (String -> toDoubleOrNull fallback defaults)
+       enabled_strategies default "fib_vwap_ema" CSV -> trim -> nonblank -> Set
+     builds StrategyParams.
+  2) Parallel fetch (65-124): runBlocking { assets.map { async(Dispatchers.IO)
+     { fetch + analyze } }.awaitAll() }.
+     - MarketClient.fetch(asset, tdKey)
+       - fetch error/empty -> snapshot price 0, status = "NO KEY" when
+         fetchStatus.contains("Missing") else "ERROR", error=fetchStatus,
+         signal null.
+       - success -> (signal, strategyName) = Strategies.analyzeAll(candles,
+         enabledIds, params); BtcAnalyzer.buildSnapshot(..., status "OK",
+         error ""). Snapshot signal = strategy's or null.
+     - Any thrown exception -> ERROR snapshot, error=e.message ?: class simpleName.
+  3) Persist (126-212): now=System.currentTimeMillis(), editor=
+     prefs.edit().putString("lastScan", now.toString()), historyStore=
+     TradeHistoryStore(app), anyOk=false. Loop snapshots:
+     prefix = "asset_${asset.id}_" (e.g. asset_BTCUSDT_).
+     A) status=="OK" && price>0 (134-199):
+        anyOk=true.
+        Writes: price (fmt decimals), status "OK", error "", rsi ("%.1f"),
+        vwap, ema_fast, ema_slow, fib618 (asset decimals), scan_time nowText.
+        If asset==BTCUSDT ALSO writes legacy keys: lastPrice, lastStatus,
+        lastError ("").
+        If snap.signal != null (153-190):
+          strategyLabel = snap.strategyName.ifBlank { "Selected strategy" }.
+          detail = "$strategyLabel\nEntry <entry>  •  SL <sl>  •  TP <tp>\n
+            Conf <conf*100>%  •  RSI <rsi 1dp>  •  Fixed SL/TP"
+          dedupe:
+            candleBucket = (last candle openTime if >0 else now) / 60000
+            dedupeKey = "${asset.id}:${direction}:$candleBucket"
+            (Binance -> candle open minute; TwelveData openTime=0 -> wall-clock
+            minute of the scan.)
+          Writes signal=direction, detail=detail; if BTC also lastSignal,
+          lastSignalDetail.
+          lastAlert = prefs.getString(prefix+"last_alert","") (persisted value).
+          IF dedupeKey != lastAlert:
+            editor.putString(prefix+"last_alert", dedupeKey)
+            historyStore.insert(TradeRecord(timestamp=now, assetId, assetLabel,
+              source="APP", direction, entry, stopLoss, takeProfit, confidence,
+              rsi, notes="$strategyLabel • Fixed SL/TP"))
+            if prefs.getBoolean("notifications_enabled", true)
+              notifySignal(app, asset, sig, strategyLabel)
+          => One alert + one history row per asset+direction+1m-candle bucket.
+             Same direction re-scan in same minute: updates UI fields, no
+             duplicate row/notification. Opposite direction same candle = new
+             bucket -> new alert. notifications_enabled=false still INSERTS
+             history and updates last_alert, only skips notification. Missing
+             notification permission -> manager.notify is silently ignored by OS.
+        Else (no signal, 191-199):
+          Writes signal "NO SETUP", detail DEFAULT_DETAIL; BTC also lastSignal
+          "NO SETUP", lastSignalDetail DEFAULT_DETAIL. Does NOT clear last_alert.
+     B) Failed/not-OK or price<=0 (200-210):
+        Writes status=snap.status, error=snap.error, signal "NO SETUP",
+        detail DEFAULT_DETAIL. If BTC also lastStatus, lastError, lastSignal
+        "NO SETUP" (lastSignalDetail not touched). Old price/rsi/etc are NOT
+        overwritten (stale numbers remain in prefs but Dashboard hides them
+        while error is nonblank).
+  4) editor.apply(); return anyOk. anyOk true iff >=1 asset OK & price>0
+     (Worker retries if false).
+
+readAssetStates(context) (216-235): maps Asset.entries -> AssetUiState reading
+  prefix keys with defaults: price "—", status "READY", error "",
+  rsi/vwap/ema_fast/ema_slow/fib618 "—", signal "NO SETUP",
+  detail DEFAULT_DETAIL, scan_time "—".
+
+buildMarketSummary(context) (237-245): for each state, one line:
+  if price=="—": "<label> (<id>): status=<status>, error=<error>"
+  else: "<label> (<id>): price=<price>, RSI14=<rsi>, VWAP24=<vwap>,
+         EMA8=<emaFast>, EMA21=<emaSlow>, Fib61.8=<fib618>,
+         latestSignal=<signal>"
+  Used only for AI chat system prompt. NOTE: checks price only, not status —
+  stale price from an earlier success can be included even if last scan errored.
+
+fmt(value, decimals=2) (247-248): Locale.US "%.${decimals}f".
+
+NOTIFICATIONS (notifySignal 250-272):
+  - Signal channel: id "btc_signals" (CHANNEL_SIGNALS), name "SmartTrade
+    Signals", IMPORTANCE_HIGH, created on every notify (API 26+; minSdk is 26
+    so the SDK_INT check is always true).
+  - Notification id = 1001 + asset.ordinal  ->  BTC=1001, XAU=1002, EUR=1003.
+    **KNOWN BUG: XAU=1002 COLLIDES with BtcScannerService foreground
+    notification id FOREGROUND_ID=1002 (different channel, same id) — they
+    overwrite each other. Fix intentionally when asked (e.g. use 1100+ordinal),
+    and update this doc.**
+  - smallIcon android.R.drawable.ic_dialog_info; title "<label> <BUY|SELL>
+    setup"; content "Entry X • SL Y • TP Z" (asset decimals); BigText style:
+    "<strategyLabel> (Fixed SL/TP)\n<text>\nConfidence N% • RSI R\nNot
+    financial advice. Trading involves risk."; priority HIGH; autoCancel true;
+    NO contentIntent (tap does not open app). (Disclaimer appended in
+    BtcScanEngine.kt:265.)
+  - Channel "btc_signals" created only in notifySignal; service channel is
+    separate "btc_scanner_service" (see section 8).
+  - POST_NOTIFICATIONS runtime permission requested in MainActivity.onCreate
+    for API 33+ (requestCode 1001, not the notification id).
+
+KEY STORE — KeyStore.kt (69 L), prefs file "smarttradehub_secure_keys"
+  (PLAINTEXT SharedPreferences; NOT EncryptedSharedPreferences/Keystore despite
+  the file name and "secure" wording; allowBackup=false prevents backup leak).
+  - Keys are comma-separated lists; splitKeys trims, drops blanks.
+  - TwelveData: "twelve_data_keys" (setTwelveDataKeys uses commit()),
+    rotation index "twelve_data_index" (getTwelveDataKey reads list, picks
+    keyList[index % size], increments index % size with apply()). Rotates once
+    per scanner runOnce, not per asset. getTwelveDataKeys returns raw CSV.
+  - AI keys: "ai_keys_<PROVIDER_NAME>" (GEMINI/OPENROUTER/GROQ/NVIDIA) via
+    setAiKeys/getAiKeys (commit()); rotation index "ai_keys_index_<PROVIDER>";
+    getAiKey rotates per chat request; hasAiKeys checks non-empty WITHOUT
+    rotating (used for chip "(No Key)" suffix).
+  - AI model override: "ai_model_<PROVIDER>" trimmed; getAiModelOverride raw;
+    getAiModel = override.ifBlank { provider.model } (effective model used in
+    HTTP requests). setAiModel trims + commit.
+  - selected provider: "selected_provider" default GEMINI; getSelectedProvider
+    falls back to GEMINI on invalid value.
+  - No validation of keys, no retry with next key on 401/429, no delete/reset
+    helper (user clears text field + Save). Key rotation state persists across
+    app restarts; removing keys changes modulo list.
+  - No keys are bundled in repo/APK. User provides TwelveData (needed for
+    XAU/EUR) and at least one AI provider key (needed for AI Chat). BTC works
+    with no keys (Binance public).
+
+SHARED PREFERENCES KEYS — file "scanner" (BtcScanEngine.PREFS):
+  Seeded ONCE in MainActivity.seedDefaults (lines 992-1006, only if absent):
+    scanner_running         Bool   true
+    notifications_enabled   Bool   true
+    interval_minutes        Int    15
+    fib_window              Int    40   (no UI; change code/defaults)
+    vwap_period             Int    24   (no UI)
+    ema_fast                Int    8    (no UI)
+    ema_slow                Int    21   (no UI)
+    sl_atr                  String "1.5" (Settings UI, positive double)
+    tp_atr                  String "3.0" (Settings UI, positive double)
+    enabled_strategies      String "fib_vwap_ema" (CSV of strategy ids)
+  Runtime:
+    service_alive           Bool   written by service (true on start, false on
+                                   stop/onDestroy/stopScanner/catch paths)
+    lastScan                String epoch ms of last runOnce
+    lastPrice/lastStatus/lastError/lastSignal/lastSignalDetail  (legacy BTC
+                                   mirror of asset_BTCUSDT_*; not read by UI
+                                   or summary, kept for compatibility)
+    asset_<ID>_price, _status, _error, _rsi, _vwap, _ema_fast, _ema_slow,
+    _fib618, _scan_time, _signal, _detail, _last_alert (dedupe token)
+    disclaimer_accepted     Bool   default false (read by DisclaimerGate; set
+                                   true when user taps "I Understand & Accept";
+                                   not seeded in seedDefaults; reset by clearing
+                                   app data)
+  UI listener in SmartTradeApp (MainActivity.kt:130-147) reacts to
+  "scanner_running", "service_alive", "lastScan" (also reloads asset states),
+  "interval_minutes", and any key starting "asset_" (reload asset states).
+
+--------------------------------------------------------------------------------
+7. SERVICE / RECEIVERS / WORKER (scheduler details + line numbers)
+--------------------------------------------------------------------------------
+BtcScannerService.kt (166 L):
+  scope = CoroutineScope(SupervisorJob() + Dispatchers.IO); loopJob; prefs.
+  onCreate (30-34): prefs = BtcScanEngine.prefs(this); createChannel().
+  onStartCommand (36-47):
+    - intent.action == ACTION_STOP ("com.smarttradehub.app.action.STOP_SCAN"):
+      prefs service_alive=false; stopForeground(STOP_FOREGROUND_REMOVE);
+      stopSelf(); return START_NOT_STICKY.
+    - else: startInForeground(); prefs service_alive=true; startLoop();
+      return START_STICKY.
+  onDestroy (49-54): loopJob?.cancel(); updateAlive(false); scope.cancel().
+  updateAlive (58-60): writes prefs service_alive (only if prefs initialized).
+  startLoop (62-73): cancels existing loopJob; launches loop on scope:
+    while isActive:
+      interval = intervalMinutes(applicationContext)
+      BtcScanEngine.runOnce(applicationContext, Asset.entries)
+      scheduleNextAlarm(applicationContext)
+      refreshNotification()
+      delay(interval * 60_000L)
+    NOTE: loop does NOT check scanner_running; relies on stopScanner/stop.
+  startInForeground (75-82): API>=34 (UPSIDE_DOWN_CAKE) uses
+    startForeground(FOREGROUND_ID, notification,
+      ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE); else 2-arg.
+  refreshNotification (84-87): manager.notify(FOREGROUND_ID, buildNotification()).
+  buildNotification (89-105): launch = packageManager.getLaunchIntentForPackage
+    ?: Intent(MainActivity); PendingIntent.getActivity requestCode 0,
+    FLAG_UPDATE_CURRENT|FLAG_IMMUTABLE; channel CHANNEL_SERVICE
+    ("btc_scanner_service"); smallIcon ic_dialog_info; title
+    "SmartTrade Hub • 24/7 scanning"; text "BTC, Gold & EUR every ${interval}min";
+    ongoing true, onlyAlertOnce, priority LOW, contentIntent.
+  createChannel (107-114): API>=26 channel "btc_scanner_service" name
+    "Scanner service" IMPORTANCE_LOW.
+  companion (116-165):
+    ACTION_STOP = "com.smarttradehub.app.action.STOP_SCAN" (public const)
+    ALARM_ACTION = "com.smarttradehub.app.action.SCAN_ALARM" (public const)
+    CHANNEL_SERVICE = "btc_scanner_service" (private)
+    FOREGROUND_ID = 1002 (private)   <-- collides with XAU signal id 1002
+    ALARM_REQUEST_CODE = 42 (private)
+    intervalMinutes(context) (123-124): prefs getInt "interval_minutes" 15
+      coerceIn(5, 60).
+    start(context) (126-134): Intent to service; API>=26 startForegroundService
+      else startService; then scheduleNextAlarm(context).
+    stop(context) (136-140): stopService(Intent); cancelAlarm(context);
+      prefs service_alive=false.
+    scheduleNextAlarm(context) (142-151): minutes=intervalMinutes;
+      at=now+minutes*60000; try alarmManager.setAndAllowWhileIdle(RTC_WAKEUP,
+      at, alarmIntent) catch -> set(RTC_WAKEUP, at, alarmIntent) (inexact,
+      subject to Doze). Same PendingIntent replaces prior alarm.
+    cancelAlarm(context) (153-156): alarmManager.cancel(alarmIntent).
+    alarmIntent(context) (158-164): broadcast ScanAlarmReceiver action
+      ALARM_ACTION, requestCode 42, FLAG_UPDATE_CURRENT|FLAG_IMMUTABLE.
+
+ScanAlarmReceiver.kt (38 L, lines 16-38):
+  onReceive: pending = goAsync(); CoroutineScope(Dispatchers.IO).launch {
+    try {
+      prefs = BtcScanEngine.prefs(context)
+      if (!scanner_running) return@launch
+      if (!service_alive) {
+        try { BtcScannerService.start(context) }
+        catch (e) { BtcScanEngine.runOnce(context);
+                    BtcScannerService.scheduleNextAlarm(context) }
+      } else BtcScannerService.scheduleNextAlarm(context)
+    } finally { pending.finish() }
+  }
+
+BtcScannerWorker.kt (29 L, lines 13-29):
+  Worker(context, params).doWork():
+    prefs = BtcScanEngine.prefs(applicationContext)
+    if (!scanner_running) return success
+    if (service_alive) return success
+    ok = BtcScanEngine.runOnce(applicationContext, Asset.entries)
+    if (scanner_running && !service_alive) try BtcScannerService.start(app)
+      catch ignore  // background FGS restriction Android 12+
+    return if (ok) success else retry
+
+BootReceiver.kt (21 L, lines 7-21):
+  onReceive: action must be ACTION_BOOT_COMPLETED or ACTION_MY_PACKAGE_REPLACED
+    else return; if prefs scanner_running true: try BtcScannerService.start
+    catch -> prefs service_alive=false (WorkManager safety net).
+  Registered in manifest exported=true with both intent filters.
+
+MainActivity scheduling helpers:
+  seedDefaults(prefs) (992-1006): fills missing keys only (does not overwrite).
+  startScanner(context, prefs) (1008-1015): BtcScannerService.start(context);
+    minutes = prefs interval_minutes default 15 coerceAtLeast(15);
+    PeriodicWorkRequestBuilder<BtcScannerWorker>(minutes, MINUTES)
+      .setConstraints(NetworkType.CONNECTED)
+      .build();
+    WorkManager.enqueueUniquePeriodicWork("btc_scanner",
+      ExistingPeriodicWorkPolicy.UPDATE, request).
+  stopScanner(context) (1017-1020): BtcScannerService.stop(context);
+    WorkManager.cancelUniqueWork("btc_scanner").
+  isBatteryExempt(context) (1022-1026): API<M true; PowerManager
+    .isIgnoringBatteryOptimizations(packageName).
+  requestBatteryExemption(context) (1028-1035): Settings
+    .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS with package: URI, NEW_TASK.
+  Battery state in SmartTradeApp is read ONCE on composition (line 126) and
+  refreshed only inside onRequestBattery immediately after launching settings
+  (before user toggles) -- UI can stay stale as RESTRICTED until recomposition;
+  known quirk. REQUEST_IGNORE_BATTERY_OPTIMIZATIONS is declared in manifest.
+
+--------------------------------------------------------------------------------
+8. SIGNING, CI SECRETS, CREDENTIALS
+--------------------------------------------------------------------------------
+app/build.gradle.kts lines 26-51 (inside android { }):
+  val stableKeystore = System.getenv("KEYSTORE_PATH")
+  signingConfigs { if (!stableKeystore.isNullOrBlank()) create("stable") {
+    storeFile = file(stableKeystore)
+    storePassword = System.getenv("KEYSTORE_PASSWORD")
+    keyAlias = System.getenv("KEY_ALIAS")
+    keyPassword = System.getenv("KEY_PASSWORD")
+  } }
+  buildTypes:
+    debug: if stable present use signingConfigs["stable"] else AGP default
+           debug keystore (auto-generated ~/.android/debug.keystore).
+    release: isMinifyEnabled=false; signingConfig = stable if present else
+             debug signingConfig (so release APK is debug-signed without env).
+  Signing env vars are read at Gradle configuration time. If KEYSTORE_PATH is
+  set but passwords/alias env vars are missing, signing will fail.
+  Keystore file itself is NOT in the repo (gitignored/not present). Locally
+  built APKs without env are signed by container /root/.android/debug.keystore
+  (or host ~/.android/debug.keystore) -> signature differs from CI stable APK.
+  If updating a device install signed with CI key, install a CI-signed APK.
+  Path `file(stableKeystore)`: absolute path from CI ($RUNNER_TEMP/...);
+  relative would resolve against app/ module dir.
+  No google-services.json, no Firebase, no OAuth, no server secrets.
+
+GitHub Actions .github/workflows/android.yml (38 L):
+  on: push branches [main]. Job build on ubuntu-latest.
+  Steps:
+   1. actions/checkout@v5
+   2. actions/setup-java@v5: java-version '17', distribution 'temurin', cache gradle
+   3. run: chmod +x gradlew
+   4. "Decode signing keystore": env KEYSTORE_BASE64 = secrets.ANDROID_KEYSTORE_BASE64;
+      if non-empty: `echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/smarttradehub.keystore"`
+      and append `KEYSTORE_PATH=$RUNNER_TEMP/smarttradehub.keystore` to $GITHUB_ENV.
+   5. "Run unit tests": ./gradlew testDebugUnitTest
+   6. "Build with Gradle": env KEYSTORE_PASSWORD=secrets.KEYSTORE_PASSWORD,
+      KEY_ALIAS=secrets.KEY_ALIAS, KEY_PASSWORD=secrets.KEY_PASSWORD;
+      run ./gradlew assembleDebug
+   7. actions/upload-artifact@v5 name app-debug path
+      app/build/outputs/apk/debug/app-debug.apk
+  Repo secrets used: ANDROID_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS,
+  KEY_PASSWORD. All optional: if ANDROID_KEYSTORE_BASE64 absent, KEYSTORE_PATH
+  never set -> debug build uses CI's ephemeral debug key (signature changes
+  each run, cannot update-install over previous CI APK).
+  The keystore should be a PKCS12/JKS containing one key with alias KEY_ALIAS.
+
+--------------------------------------------------------------------------------
+9. AI CHAT (AiChatClient.kt + MainActivity AiChatTab + ChatHistoryStore.kt)
+--------------------------------------------------------------------------------
+AiChatClient.kt:
+  data class ChatMessage(role "user"|"assistant", text, providerLabel="",
+    extractedSetup: TradeRecord?=null) (9-14)
+  const MAX_HISTORY_MESSAGES = 12 (17)
+  ask(context, provider, apiKey, userPrompt, marketSummary, selectedAssets,
+      history=emptyList()): Result<ChatMessage> (19-68):
+    - apiKey blank -> failure "Missing <label> API key."
+    - selectedAssets empty -> failure "Select at least one asset."
+      (MainActivity always passes Asset.entries, so all 3 assets.)
+    - filteredData = marketSummary lines containing ANY selectedAsset.id
+      (String.contains id) joined by \n. (IDs: BTCUSDT/XAUUSD/EURUSD.)
+    - systemPrompt (39-47): "You are SmartTrade Hub AI Analyst..." includes
+      selected asset labels, strategy context "Fibonacci 61.8% retracement,
+      VWAP(24), EMA(8/21), RSI(14), ATR(14)", concise insights, and requires
+      setup line: [SETUP: ASSET_ID|BUY_OR_SELL|ENTRY_PRICE|SL_PRICE|TP_PRICE]
+      then LIVE MARKET DATA: filteredData. Line 42 also instructs: "You are
+      not a licensed financial advisor; never guarantee profits and always
+      state that this is not financial advice." (same line, no line shift).
+    - priorTurns = history filtered to role user/assistant, non-blank text,
+      excluding texts starting "Error (" or "New chat started", takeLast(12).
+    - Calls callGemini for GEMINI, callOpenAiCompatible for OPENROUTER/GROQ/
+      NVIDIA. On success parses [SETUP] via parseSetup(reply, provider.label);
+      if non-null -> TradeHistoryStore(context).insert(setup). Returns
+      Result.success(ChatMessage("assistant", reply, provider.label, setup)).
+      Exceptions -> Result.failure(e).
+  callGemini (70-114):
+    model = KeyStore.getAiModel(context, provider)
+    POST "${provider.endpoint}/$model:generateContent"
+    headers Content-Type application/json, x-goog-api-key: <apiKey>
+    body: systemInstruction.parts[0].text = systemPrompt;
+      contents = history (assistant->"model", user->"user", parts[0].text)
+      followed by current user prompt; NO generationConfig/temperature.
+    connect 20s read 30s. Non-2xx -> IllegalStateException("Gemini HTTP <code>:
+      <body first 240 chars>"). Response text =
+      candidates[0].content.parts[0].text trimmed.
+  callOpenAiCompatible (116-157):
+    model override; POST provider.endpoint; headers Content-Type application/
+    json, Authorization: Bearer <apiKey>; if OPENROUTER also HTTP-Referer
+    "https://smarttradehub.local" and X-Title "Smart Trade Hub".
+    body: model, messages = [system systemPrompt, ...history(role,content),
+    user userPrompt], temperature 0.3. connect 20s read 30s.
+    Non-2xx -> "<label> HTTP <code>: <body 240>".
+    Response = choices[0].message.content trimmed.
+    (There is no max_tokens / streaming / JSON response mode.)
+  parseSetup(text, providerLabel, now=System.currentTimeMillis()) internal (159-185):
+    regex: \[SETUP:\s*([A-Z0-9/]+)\s*\|\s*(BUY|SELL)\s*\|\s*([0-9.,]+)\s*\|
+            \s*([0-9.,]+)\s*\|\s*([0-9.,]+)\s*] case-insensitive.
+    First match only. Asset: group1 uppercase, remove "/" -> Asset.find(id);
+    unknown -> null. Prices: strip commas, toDoubleOrNull; all > 0 required.
+    Risk validation: BUY needs SL<entry<TP; SELL needs SL>entry>TP.
+    Returns TradeRecord(timestamp=now, assetId, assetLabel, source="CHATBOT",
+      direction, entry, stopLoss, takeProfit, confidence=0.75, rsi=0.0,
+      notes="Suggested by $providerLabel").
+    Tests: parseSetupAcceptsValidBuyAndSell, parseSetupRejectsInvalidSetups.
+
+AiChatTab (MainActivity.kt:656-826):
+  State: historyStore=ChatHistoryStore(activity); sessions list; activeSessionId
+    = first session or creates "New Chat"; messages mutableStateListOf<
+    ChatMessage>; drawerState; prompt; isLoading; selectedProvider from
+    KeyStore; customModel from KeyStore override for selected provider; clipboard.
+  loadMessages(sessionId) (671-684): sets activeSessionId, clears messages,
+    loads DB messages on IO then Main callback: empty -> add assistant
+    placeholder "New chat started. Ask about BTC, Gold, or EUR. Not financial
+    advice." (NOT persisted); else addAll mapped (extractedSetup lost after reload).
+  LaunchedEffect(Unit) loads activeSessionId.
+  sendPrompt(text) (688-720):
+    guard blank/isLoading; userText=trim; priorHistory = messages.toList()
+    (before adding current); sessionId=activeSessionId; clear prompt;
+    append user message to UI; persist user message on IO (timestamp now,
+    providerLabel=selectedProvider.label).
+    isLoading=true; launch: apiKey=KeyStore.getAiKey (rotates key);
+    summary=BtcScanEngine.buildMarketSummary; withContext(IO)
+    AiChatClient.ask(activity, selectedProvider, apiKey, userText, summary,
+      Asset.entries, priorHistory).
+    Success: append msg to UI; persist assistant message on IO.
+    Failure: error="Error (<Provider>): <message>"; append assistant msg and
+    persist same (persisted errors are filtered out of future AI history).
+    isLoading=false. (No cancel/retry button; Send disabled while loading.)
+  Drawer (722-760): title "Chat Sessions"; "+ New Chat" creates session titled
+    "Chat ${sessions.size + 1}"; lists sessions with NavigationDrawerItem
+    (selected if active), click loads; delete icon deletes session + messages;
+    if active deleted selects first remaining or creates "New Chat".
+  UI: TopAppBar "AI Market Analyst" + menu icon opens drawer. Provider
+    FilterChips (AiProvider.entries), label "<label>" + " (No Key)" if
+    !KeyStore.hasAiKeys; click sets provider + KeyStore.setSelectedProvider +
+    loads its model override. Model OutlinedTextField "Model for <Provider>",
+    placeholder/default provider.model, helper "Optional — leave blank to use
+    <default>"; onValueChange saves via KeyStore.setAiModel IMMEDIATELY (trim)
+    (same pref key the Settings screen edits and saves on button).
+    Messages LazyColumn: user right violet "YOU"; assistant left cyan with
+    providerLabel or "AI ANALYST"; card text; Copy button (clipboard label
+    "SmartTrade Hub chat"); green "Saved setup" StatusPill if
+    msg.extractedSetup != null (live reply only). Prompt row: OutlinedTextField
+    placeholder "Ask about BTC, Gold, EUR..." singleLine; Send button enabled
+    !isLoading && prompt non-blank, text "..." while loading.
+    Disclaimers in chat: RiskBanner(Disclaimers.AI_NOTE) line 786 below provider
+    chips; every assistant bubble gets "Not financial advice — AI can be wrong."
+    (lines 806-808); see section 11A.
+
+ChatHistoryStore.kt (58 L): SQLiteOpenHelper "chat_sessions.db" version 2.
+  onCreate: sessions(id INTEGER PK AUTOINCREMENT, title TEXT, timestamp INTEGER);
+    messages(id INTEGER PK AUTOINCREMENT, sessionId INTEGER, role TEXT,
+    text TEXT, provider TEXT, timestamp INTEGER).
+  onUpgrade old<2: CREATE TABLE IF NOT EXISTS both tables (same schema as v1;
+    bump version + add migration here on any schema change).
+  createSession(title): insert timestamp=now, returns new id.
+  getSessions(): SELECT * ORDER BY timestamp DESC -> ChatSession(id,title,ts).
+  insert(ChatMessagePersistent): insert row.
+  getMessages(sessionId): WHERE sessionId=? ORDER BY timestamp ASC, id ASC.
+  deleteSession(id): delete messages then session.
+  No foreign keys/indexes; DB not closed explicitly (helper keeps open).
+  ChatMessagePersistent(id=0, sessionId, role, text, providerLabel, timestamp).
+
+--------------------------------------------------------------------------------
+10. TRADE HISTORY STORE + HISTORY UI
+--------------------------------------------------------------------------------
+TradeHistoryStore.kt (117 L):
+  class TradeHistoryStore(context): holds new TradeHistoryDb(applicationContext)
+    (new helper instance per store object; db.close() called after each op).
+  DB "trade_history.db" version 2 (TradeHistoryDb 92-117):
+    CREATE TABLE trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset TEXT NOT NULL,
+      asset_label TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      entry REAL NOT NULL,
+      stop_loss REAL NOT NULL,
+      take_profit REAL NOT NULL,
+      confidence REAL NOT NULL,
+      rsi REAL NOT NULL DEFAULT 0,
+      note TEXT NOT NULL,
+      created_at INTEGER NOT NULL)
+    onUpgrade old<2: ALTER TABLE trades ADD COLUMN asset_label ...; ADD COLUMN rsi ...
+    Any schema change: bump version AND add migration branch (never lose rows).
+  insert(record) 11-29: maps TradeRecord fields (asset=assetId, asset_label=
+    label or Asset.byId fallback, note=notes, created_at=timestamp); insert,
+    close, return row id.
+  query(assetId?, source?, direction?) 31-77: each filter applies unless
+    null/blank/"ALL": asset=?, source=?, direction=? joined AND; ORDER BY
+    created_at DESC LIMIT 300 (hardcoded "300" line 51); falls back to
+    Asset.byId label if stored label blank. Returns List<TradeRecord>.
+  clearAll() 79-83: DELETE FROM trades.
+  deleteById(id) 85-89: DELETE WHERE id=?.
+  TradeRecord (DomainModels.kt:28-41): id=0L, assetId, assetLabel, source
+    ("APP" from scanner, "CHATBOT" from AI), direction, entry, stopLoss,
+    takeProfit, confidence, rsi, notes, timestamp.
+  Writers: BtcScanEngine.runOnce line 172 (source APP, notes "<strategy> •
+    Fixed SL/TP"); AiChatClient.ask line 62 (source CHATBOT, confidence 0.75,
+    rsi 0, notes "Suggested by <providerLabel>").
+
+HistoryTab UI (MainActivity.kt:575-651):
+  store = remember { TradeHistoryStore(activity) }.
+  Filters state: sourceFilter/assetFilter/directionFilter defaults "ALL".
+  trades state initialized query(assetFilter, sourceFilter, directionFilter)
+  (call order matches query(assetId, source, direction)).
+  reload() re-queries. Header "Trade History" + "${trades.size} saved setups
+  (App + AI Chatbot)"; Clear TextButton (red) shown when non-empty -> clearAll
+  + reload. RiskBanner disclaimer at line 600. Source chips (602-606):
+  ALL "All Sources", APP "App Scanner", CHATBOT "AI Chatbot". Second horizontal
+  scroll row: asset chips (609) ALL/All Assets, BTCUSDT/BTC/USDT,
+  XAUUSD/XAU/USD, EURUSD/EUR/USD + direction chips (612) ALL/Any Dir, BUY/BUY,
+  SELL/SELL. Empty state message. LazyColumn
+  keyed by trade.id: direction color BUY green else red; decimals =
+  Asset.byId(trade.assetId).priceDecimals; GtaoSurfaceCard; row assetLabel +
+  source pill (APP cyan else violet) + direction pill; MiniStat ENTRY,
+  SL (FIXED), TP (FIXED) using BtcScanEngine.fmt(value, decimals); line
+  formatShortTime(trade.timestamp.toString()) + " • " + trade.notes; Delete
+  button -> store.deleteById + reload. List only refreshes on tab composition,
+  filter click, delete, clear (no observer/live update while tab is visible).
+
+--------------------------------------------------------------------------------
+11. UI (MainActivity.kt, 1040 L) — MAIN UI FILE (disclaimer composables in DisclaimerUi.kt, see 11A)
+--------------------------------------------------------------------------------
+Colors (lines 72-81): BgDeep 0xFF090D16, SurfaceDark 0xFF121826,
+  SurfaceElevated 0xFF182235, TextPrimary 0xFFF3F6FC, TextMuted 0xFF8B98B0,
+  AccentViolet 0xFF7B61FF, AccentCyan 0xFF22D3EE, BullGreen 0xFF10E09A,
+  BearRed 0xFFFF5C72, WarnAmber 0xFFF5B742.
+Theme: SmartTradeTheme (101-116) MaterialTheme darkColorScheme only; manifest
+  theme is Light.NoActionBar (window background before Compose draws).
+MainActivity (83-99): onCreate -> prefs=BtcScanEngine.prefs(this);
+  seedDefaults(prefs); if snapshot scanner_running default true ->
+  startScanner(this, prefs); API 33+ requestPermissions(POST_NOTIFICATIONS,
+  requestCode 1001); enableEdgeToEdge(); setContent SmartTradeTheme {
+  SmartTradeApp(this, prefs) }.
+SmartTradeApp (118-222):
+  state: selectedTab(0), scannerRunning, serviceAlive, lastScan, intervalMinutes,
+  assetStates=readAssetStates, batteryExempt=isBatteryExempt, isScanningNow;
+  scope=rememberCoroutineScope.
+  DisposableEffect prefs listener (130-147): on key change updates matching
+  state ("lastScan" also reloads assets; any key startsWith "asset_" reloads
+  assets); unregister on dispose.
+  infiniteTransition shimmerShift (-0.3 -> 1.3, 4200ms linear repeat) for card
+  sheen (149-155).
+  Scaffold bottomBar GtaoBottomBar(selectedTab, onSelect); content Box radial
+  gradient background; when(selectedTab):
+    0 DashboardTab(... onToggleScanner: set state+prefs scanner_running, then
+      startScanner or stopScanner; onScanNow: guard isScanningNow, set true,
+      scope.launch { withContext(IO) runOnce(activity); reload assetStates &
+      lastScan; isScanningNow=false }; onRequestBattery: request exemption +
+      recompute batteryExempt)
+    1 HistoryTab(activity)
+    2 AiChatTab(activity)
+    3 SettingsTab(activity, prefs, onIntervalChanged = { intervalMinutes =
+      newInterval; if (scannerRunning) startScanner(activity, prefs) })
+  DisclaimerGate(prefs) called at line 221 after Scaffold: blocking first-run
+  AlertDialog (see 11A).
+GtaoBottomBar (224-282): 4 tabs Dashboard(Icons.Filled.Dashboard),
+  History(History), AI Chat(Chat — deprecated warning at line 229, use
+  Icons.AutoMirrored.Filled.Chat to silence), Settings(Settings); custom
+  rounded glass Surface, active accent violet.
+DashboardTab (284-395):
+  Header "SmartTrade Hub" / "Parallel Scanner  •  BTC  •  XAU  •  EUR";
+  StatusPill: scannerRunning && serviceAlive -> "LIVE 24/7" green; else
+  scannerRunning -> "ARMED" green; else "PAUSED" red (color = BullGreen if
+  scannerRunning else BearRed).
+  HeroMonitorCard (397-435) + decorative planar reflection Box (329-353).
+  Quick actions: Button "Scan All Now"/"Scanning..." (disabled while scanning);
+  if !batteryExempt OutlinedButton "Allow 24/7" amber -> onRequestBattery.
+  Title "Live Asset Feeds (Parallel 1M • 200 candles)" (line 379).
+  assetStates.forEach AssetCard. RiskBanner() at line 385 (short risk
+  disclaimer). Footer text lines 387-393 (line 388): "Strategies:
+  Fib/VWAP/EMA, Bollinger, Breakout, RSI Extreme • Fixed ATR SL/TP only (no
+  trailing). Not financial advice."  (hardcoded — update if strategies change).
+HeroMonitorCard: label "24/7 PARALLEL ENGINE"; title "Scanning BTC, Gold & EUR"
+  if both running+alive, "Starting background service..." if running only,
+  "Scanner paused" if off; Switch checked=scannerRunning -> onToggleScanner.
+  MiniStats: INTERVAL "${intervalMinutes}m", LAST SCAN formatShortTime(lastScan),
+  BATTERY UNRESTRICTED/RESTRICTED.
+AssetCard (437-485):
+  statusColor: OK BullGreen, "NO KEY" WarnAmber, "ERROR" BearRed, else TextMuted.
+  signalColor: startsWith "BUY" green, startsWith "SELL" red, else muted.
+  Shows label, source pill, price big; right pills status + signal.
+  If error non-blank -> error text amber; ELSE MiniStats RSI 14, VWAP 24,
+  EMA 8/21 ("${emaFast}/${emaSlow}"), FIB 61.8. Bottom signalDetail text.
+GtaoSurfaceCard (487-573): generic glass card styling: drawBehind shadow +
+  radial glow, Surface rounded border linear gradient, overlay gradient,
+  micro texture lines, animated shimmer band when shimmerShift >= 0.
+  Purely visual; shimmer disabled with -1f.
+SettingsTab (827-965):
+  Local remember states initialized once from stores/prefs:
+    tdKey (getTwelveDataKeys), geminiKey/openRouterKey/groqKey/nvidiaKey
+    (getAiKeys per provider), model overrides for all 4 providers,
+    showKeys=false, savedBanner="", interval (prefs int 15),
+    slAtr (prefs "sl_atr" "1.5"), tpAtr (prefs "tp_atr" "3.0"),
+    notifications (prefs bool true), selectedStrategies from prefs
+    "enabled_strategies" default "fib_vwap_ema" CSV -> Set.
+  Card 1 "Local API Keys (Persisted on Device)" + Show/Hide toggle:
+    password VisualTransformation unless showKeys.
+    Fields: TwelveData Keys, Gemini Keys, OpenRouter Keys, Groq Keys, NVIDIA
+    NIM Keys (all comma-separated auto rotation labels); Gemini/OpenRouter/
+    Groq/NVIDIA model override fields (empty = default).
+    Button "Save API Keys Locally": calls KeyStore setters (commit) for all
+    keys and models; sets savedBanner="API keys and model overrides saved
+    permanently on device storage."
+    savedBanner Text is rendered ONLY here (lines 900-902).
+  Card 2 "Scanner & Strategy (Fixed SL/TP)":
+    Strategy FilterChips from Strategies.all; toggle id in selectedStrategies.
+    Scan Interval chips 5/15/30/60m (sets local interval; saved on button).
+    SL ATR & TP ATR OutlinedTextFields (strings).
+    Switch "Local signal notifications" bound to notifications.
+    Button "Save Scanner Settings": validate sl/tp parse as Double >0 else
+      savedBanner="Invalid SL/TP: enter positive ATR multipliers (e.g. 1.5 and
+      3.0)."; selectedStrategies empty else savedBanner="Select at least one
+      strategy."; otherwise prefs.edit().putInt("interval_minutes", interval)
+      .putString("sl_atr", slValue.toString()).putString("tp_atr",
+      tpValue.toString()).putBoolean("notifications_enabled", notifications)
+      .putString("enabled_strategies", selectedStrategies.joinToString(","))
+      .commit(); onIntervalChanged(interval); savedBanner="Scanner settings
+      saved."  **QUIRK/BUG: card 2 never renders savedBanner Text, so scanner
+      save success/error messages only appear inside Card 1 above (may be
+      off-screen). Fix by adding Text(savedBanner) in Card 2 or separate
+      banners if asked.**
+    NOTE: fib_window/vwap_period/ema_fast/ema_slow have no UI; edit defaults
+    in seedDefaults + runOnce fallback (and StrategyParams defaults).
+  RiskDisclaimerCard() at line 963 (full disclaimer card at bottom of Settings).
+MiniStat (967-973), StatusPill (975-990) helpers.
+formatShortTime(value: String) (1037-1040): "—"/"-" -> "—"; else
+  SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(value.toLong())) in
+  device default timezone; on parse error returns raw value.
+
+--------------------------------------------------------------------------------
+11A. RISK DISCLAIMERS / ALERTS (added v1.1.0)
+--------------------------------------------------------------------------------
+CONTENT SOURCE OF TRUTH (in-app): app/src/main/java/com/smarttradehub/app/
+DisclaimerUi.kt (172 L):
+  object Disclaimers (lines ~28-62):
+    SHORT          short warning shown in banners (not financial advice, risk of loss)
+    AI_NOTE        warning shown on AI chat tab / assistant bubbles
+    NOTIFICATION   "Not financial advice. Trading involves risk."
+    FULL           full 5-point disclaimer (also in DISCLAIMER.md and shown in
+                   the first-run dialog + Settings card)
+  Composable DisclaimerGate(prefs) (~65-120):
+    if prefs "disclaimer_accepted" != true shows non-dismissable AlertDialog
+    (DialogProperties dismissOnBackPress=false, dismissOnClickOutside=false)
+    with FULL text + "I Understand & Accept" button; button sets
+    prefs("scanner").disclaimer_accepted = true. Blocks the app on first run
+    (call in MainActivity.kt:221). To re-test, clear app data.
+  Composable RiskBanner(text = Disclaimers.SHORT) (~123-146): amber warning
+    Surface row with ⚠ icon + text; full width.
+  Composable RiskDisclaimerCard() (~149-172): full disclaimer card with amber
+    border/title, placed at bottom of SettingsTab (MainActivity.kt:963).
+  Colors inside DisclaimerUi.kt are local duplicates: DisclaimerAmber F5B742,
+    DisclaimerSurface 121826, DisclaimerText F3F6FC, DisclaimerMuted 8B98B0.
+
+WHERE DISCLAIMERS APPEAR IN THE APP:
+  - First launch: blocking DisclaimerGate dialog (MainActivity.kt:221).
+  - Dashboard: RiskBanner line 385 + footer line 388 "Not financial advice."
+  - History: RiskBanner line 600 ("Saved setups and signals are for
+    information only — not financial advice. Verify before acting.") +
+    empty-state text suggests setups are not advice only via banner.
+  - AI Chat: RiskBanner(Disclaimers.AI_NOTE) line 786 under provider chips;
+    every assistant message shows "Not financial advice — AI can be wrong."
+    lines 806-808; initial placeholder line 678 includes "Not financial advice.";
+    system prompt (AiChatClient.kt:42) tells model it is not a licensed
+    financial advisor, never guarantee profits, always state not advice.
+  - Settings: full RiskDisclaimerCard line 963 (always visible at bottom).
+  - Signal notification: BtcScanEngine.kt:265 BigText appends "Not financial
+    advice. Trading involves risk."
+  - Foreground scanner notification: BtcScannerService.kt:99 text appends
+    "• Not financial advice".
+  - Repo: README.md top blockquote warning + disclaimer section;
+    DISCLAIMER.md full legal text; GitHub release notes must also include the
+    risk disclaimer; instructionsforai.txt (this doc) requires disclaimers to
+    stay in place.
+
+HOW TO EDIT DISCLAIMER WORDING:
+  1. Update Disclaimers.FULL / SHORT / AI_NOTE / NOTIFICATION in DisclaimerUi.kt.
+  2. Keep DISCLAIMER.md and README.md in sync with FULL/SHORT.
+  3. Update inline copies: MainActivity.kt:388 (dashboard footer), :600
+     (history banner), :678 (chat placeholder), :807 (assistant footer),
+     BtcScanEngine.kt:265, BtcScannerService.kt:99, AiChatClient.kt:42.
+  4. If adding a new tab/screen, add RiskBanner(...) to it too.
+  5. No DB/schema change: acceptance stored only in prefs ("scanner" file,
+     key disclaimer_accepted, default false). Not seeded by seedDefaults.
+  6. Unit tests do not currently assert disclaimer text; build + manual check
+     is enough unless you add a pure test for Disclaimers constants.
+
+--------------------------------------------------------------------------------
+12. "I WANT TO CHANGE X" — EXACT EDIT MAP
+--------------------------------------------------------------------------------
+(Line numbers = commit d4933c6. Verify by searching symbol names first.)
+
+ADD / EDIT AN ASSET:
+  DomainModels.kt:11-13 (enum entries) -> source "BINANCE" or "TWELVEDATA",
+  tdSymbol/binanceSymbol, priceDecimals. UI automatically loops Asset.entries
+  on Dashboard; update HARDCODED lists: HistoryTab asset chips
+  MainActivity.kt:609; Dashboard subtitle :310; service notification text
+  BtcScannerService.kt:99; footer :388. Notification id = 1001+ordinal
+  (BtcScanEngine.kt:271) — watch collision with FOREGROUND_ID 1002.
+  MarketClient.fetch routes any non-"BINANCE" source to TwelveData; add a
+  branch in MarketData.kt:48-53 + new fetch fn if adding a new source.
+  Tests: add assets expectations if needed.
+
+ADD AN AI PROVIDER:
+  DomainModels.kt:21-26 enum entry (label, endpoint, model). If
+  OpenAI-compatible no AiChatClient change (when branch line 57 catches all
+  non-GEMINI); for a different protocol add branch in AiChatClient.kt:55-59 +
+  new call function. Add UI fields/init/save in SettingsTab
+  MainActivity.kt:833-841 (state), 872-880 (fields), 884-892 (Save), and
+  provider-specific headers if any in AiChatClient.kt:132-135. KeyStore uses
+  provider.name generically (no change). AiChatTab auto-lists providers.
+
+ADD / EDIT A STRATEGY:
+  Implement TradingStrategy in TradingStrategies.kt; add instance to
+  Strategies.all lines 24-29 — LIST ORDER = PRIORITY (first enabled strategy
+  returning non-null wins). Use Indicators.* and StrategyParams; return
+  Signal(direction, entry=current close, stop, target, confidence, rsi).
+  Settings UI, scanner, tests all discover via Strategies.all. Add unit tests
+  in CoreLogicTest.kt. Update footer text MainActivity.kt:387-393 if list
+  wording changes. Strategies must stay pure JVM (unit-testable).
+
+CHANGE STRATEGY CONDITIONS / CONFIDENCE / SL-TP:
+  Fib logic: TradingStrategies.kt:56-81 (thresholds RSI<=30/70, fib zone
+  61.8%/1.02/0.98 lines 70-73). Bollinger 88-118 (20-period, 2 sigma line
+  104/110, confidence 101). Breakout 125-152 (period, 0.2 ATR buffer 138/144,
+  vol 1.2x line 135, conf 0.55). RSI Extreme 159-183 (25/75 lines 169/175,
+  conf 0.65). ATR floor close*0.0005 repeated in each strategy + BtcAnalyzer:60
+  + Indicators default. Confidence helpers BtcAnalyzer.kt:80-88. Indicator math
+  Indicators.kt:8-52 — remember BOTH strategies and buildSnapshot use it.
+
+CHANGE DASHBOARD INDICATOR SNAPSHOT:
+  BtcAnalyzer.kt:27-78 (buildSnapshot reads RSI14, VWAP(vwapPeriod), EMA
+  fast/slow, fibWindow swing high/low, fib 61.8 line 59, ATR). Display mapping
+  in AssetCard MainActivity.kt:474-478. State strings saved in
+  BtcScanEngine.kt:134-145 and read in readAssetStates 216-235.
+  buildSnapshot MUST keep passed signal (never compute its own).
+
+CHANGE CANDLE INTERVAL / LIMIT:
+  MarketData.kt:46-49 constants (BINANCE_INTERVAL "1m", TWELVEDATA_INTERVAL
+  "1min", CANDLE_LIMIT 200) used by URL builders at lines 58-64. Keep the
+  provider interval strings distinct (TwelveData uses "1min"). Update dedupe
+  bucket in BtcScanEngine.kt:159 (`60_000L`) to match interval, UI labels
+  Dashboard :379 ("Parallel 1M • 200 candles") and strategy minimum candle
+  assumptions (60 etc), and tests (CoreLogicTest.kt:154-166) if needed.
+  Note strategies were tuned for 1m x 200 candles.
+
+CHANGE SCAN DEFAULTS / ADD SETTING:
+  Defaults seeded MainActivity.seedDefaults :992-1006; read in
+  BtcScanEngine.runOnce :47-63; UI controls + save in SettingsTab :845-855,
+  :906-960; interval bounds BtcScannerService.intervalMinutes :123-124;
+  WorkManager min 15m MainActivity.startScanner :1010; alarm schedule
+  BtcScannerService :142-151. Add new pref key to seedDefaults, runOnce,
+  SettingsTab and section 6 key list here. Keys with defaults read via
+  getX(key, default) don't strictly need seedDefaults but keep consistent.
+
+CHANGE SCAN FREQUENCY / BACKGROUND BEHAVIOUR:
+  Interval choices UI MainActivity.kt:923-925 (list 5,15,30,60);
+  BtcScannerService.kt:62-73 loop + 123-124 clamp + 142-164 alarm;
+  MainActivity.kt:1008-1015 WorkManager request; BtcScannerWorker.kt:13-29
+  fallback; ScanAlarmReceiver.kt:16-38; BootReceiver.kt:7-21; manifest receiver/
+  service declarations AndroidManifest.xml:27-50. Changing scanner_running
+  default: MainActivity.kt:994 and :90/:121. Remember service loop ignores
+  scanner_running; stop goes through stopScanner/BtcScannerService.stop.
+
+CHANGE NOTIFICATIONS:
+  Signal notification BtcScanEngine.kt:250-272 (channel id CHANNEL_SIGNALS
+  line 31, channel creation 253-255, title 261, text 258/265, id 1001+ordinal
+  271; BigText line 265 appends "Not financial advice. Trading involves
+  risk."). Foreground service notification BtcScannerService.kt:89-105 +
+  channel 107-114 + ids 117-121 (content text line 99 appends "• Not
+  financial advice"); startForeground type 75-82. Permission request
+  MainActivity.kt:93-95; manifest perms lines 4-10. History insertion happens
+  before notifications_enabled check (BtcScanEngine.kt:172-189) — keep if
+  disabling notifications should still record history. Fix id collision
+  intentionally if requested.
+
+CHANGE API KEYS / ROTATION / MODELS:
+  KeyStore.kt entire file (1-69; storage file name line 7, splitKeys 12-13,
+  TwelveData 15-29, AI keys 31-49, model override 51-60, provider 62-68).
+  Settings UI MainActivity.kt:830-904; chat uses getAiKey MainActivity.kt:701
+  and getAiModel AiChatClient.kt:78/124; scanner uses getTwelveDataKey
+  BtcScanEngine.kt:46. Keys are plaintext SharedPreferences; adding real
+  encryption is a security upgrade needing migration of stored values.
+
+CHANGE MARKET DATA / HTTP:
+  MarketData.kt:44-140. URL builders 58-64; error formatter 66-73; Binance
+  fetch/timeout/error/parsing 75-100; TwelveData fetch/timeout/error/status/
+  row parsing 102-139 (note openTime missing for TwelveData — set openTime
+  here if you also change dedupe). Non-OK status strings matter: contains
+  "Missing" -> status "NO KEY" (BtcScanEngine.kt:84). Error messages surface
+  provider + HTTP code + API JSON message (truncated to 160 chars), tested by
+  marketUrlsUseCorrectOneMinuteIntervals (CoreLogicTest.kt:154-166). Network
+  runs on Dispatchers.IO in runOnce; MainActivity manual scan and service loop
+  use it. All endpoints HTTPS; no API key for Binance.
+
+CHANGE AI CHAT / PROMPT / SETUP PARSING:
+  Prompt + filtering + history window AiChatClient.kt:17,35-52; Gemini request
+  70-114; OpenAI-compatible 116-157; setup regex/validation 159-185 (tested in
+  CoreLogicTest.kt:119-145). Chat UI MainActivity.kt:656-826; sessions UI
+  722-760; send pipeline 688-720. Chat DB ChatHistoryStore.kt:11-58 (schema
+  version 2 at line 11; migrations 17-22). "Saved setup" pill depends on
+  ChatMessage.extractedSetup (live only). Changing MAX_HISTORY_MESSAGES line 17.
+  Provider labels appear in chat bubbles and saved trade notes.
+
+CHANGE TRADE HISTORY:
+  Schema/version TradeHistoryStore.kt:92-117 (bump version + add onUpgrade
+  branch). Store methods 11-89 (LIMIT 300 line 51). UI HistoryTab
+  MainActivity.kt:575-651 (RiskBanner line 600; filter chips lists 602-615;
+  card 623-646). Scanner
+  insert BtcScanEngine.kt:172-186; AI insert AiChatClient.kt:60-63. TradeRecord
+  DomainModels.kt:28-41. Any new column must update insert ContentValues
+  (13-25), query cursor mapping (53-73), and both writers if needed.
+
+CHANGE UI THEME / TABS / BRANDING:
+  Colors & theme MainActivity.kt:72-81,101-116. Bottom tabs GtaoBottomBar
+  224-282 (add a 5th tab -> update tab list + when(selectedTab) 175-218 +
+  selectedTab handling). Screen composables: Dashboard 284-395, Hero 397-435,
+  AssetCard 437-485, GtaoSurfaceCard 487-573, History 575-651, AiChat 656-826,
+  Settings 827-965. App name res/values/strings.xml; icon
+  res/drawable/ic_launcher.xml; manifest theme res/values/themes.xml.
+
+CHANGE SIGNING / CI:
+  app/build.gradle.kts:26-51 (env keys KEYSTORE_PATH, KEYSTORE_PASSWORD,
+  KEY_ALIAS, KEY_PASSWORD, signingConfig "stable"; release fallback logic).
+  .github/workflows/android.yml:14-37 (secret names, JDK 17, test+build+upload
+  steps, artifact name/path). versionCode/Name app/build.gradle.kts:11-12.
+  Keystore never committed. Release build locally = `adev ./gradlew
+  assembleRelease` (debug-signed if no env).
+
+BUILD / DEPENDENCY UPGRADES:
+  gradle/libs.versions.toml (all versions), gradle/wrapper/
+  gradle-wrapper.properties (Gradle + sha256), root build.gradle.kts (plugin
+  aliases apply false), app/build.gradle.kts (android config/deps). Do NOT add
+  kotlin-android plugin (AGP 9 built-in Kotlin); kotlin compose plugin version
+  must match Kotlin. Keep compileSdk aligned with container SDK; CI downloads
+  what Gradle needs. Run full test+build and update section 2 versions here.
+
+ADD UNIT TESTS:
+  app/src/test/java/com/smarttradehub/app/CoreLogicTest.kt (JUnit4). Pure JVM
+  only (Indicators, Strategies, BtcAnalyzer.buildSnapshot, Asset, parseSetup
+  are testable; Android SharedPreferences/SQLite/Service/Notification are NOT
+  unit-testable in plain JUnit without Robolectric/mocks — none configured).
+
+--------------------------------------------------------------------------------
+13. INVARIANTS / THINGS THAT WILL BREAK OTHER FEATURES IF CHANGED CASUALLY
+--------------------------------------------------------------------------------
+1. Strategies.analyzeAll returns the FIRST non-null signal in Strategies.all
+   order and ONLY from enabledIds. Disabled strategy must never fire. UI
+   displays snapshot.strategyName (the strategy that actually fired). Never
+   run BtcAnalyzer.analyze() in the scanner path — it only runs Fib.
+2. buildSnapshot must store passed signal/strategyName untouched.
+3. Signal SL/TP convention: BUY stop<entry<target; SELL stop>entry>target.
+   parseSetup rejects wrong-side setups. Keep this if adding strategies.
+4. Dedupe: one history row + notification per asset+direction+1m bucket via
+   prefs "<prefix>last_alert". Clearing/changing this key format or bucket
+   causes duplicates or missed alerts. Dedupe still applies when notifications
+   are disabled. A "NO SETUP" scan must NOT clear last_alert.
+5. runOnce is @Synchronized; all scan triggers (service, alarm, worker, manual)
+   assume it. Don't make scans async/fire-and-forget outside this lock in the
+   same process. Don't add a second process (manifest services/receivers default
+   main process).
+6. Status strings are exact contracts: "OK", "NO KEY", "ERROR" (produced in
+   BtcScanEngine :84,:118 + snapshot status), UI colors switch on them.
+   Fetch error containing "Missing" maps to "NO KEY".
+7. Pref key names/shapes are contracts between BtcScanEngine, MainActivity
+   listener, Widgets/services (e.g. asset_<ID>_* strings, lastScan epoch string,
+   enabled_strategies CSV). Renaming requires updating writer + reader +
+   seedDefaults + listener + this doc.
+8. TwelveData rotation: getTwelveDataKey advances index on every call. runOnce
+   calls it ONCE per scan. Don't call it inside the per-asset loop unless you
+   intend per-asset rotation (would also desync which key gets used by XAU/EUR).
+   AI keys rotate per getAiKey call (one per chat send).
+9. Chat history filter removes messages starting "Error (" and "New chat
+   started"; keep these prefixes if you change placeholder/error text, else
+   they'll be sent back to the AI.
+10. Trade DB schema v2 has asset_label and rsi added in onUpgrade old<2.
+    Chat DB v2 tables identical to v1 create. New columns need version bump +
+    migration + reader/writer updates + this doc.
+11. Notification IDs: signal 1001+asset.ordinal (1001/1003 used; 1002 collides
+    with FOREGROUND_ID). Service notification refresh uses ID 1002. Pick new
+    IDs carefully and check both files.
+12. Manifest component names/actions are matched by class references and
+    constants: ACTION_STOP/ALARM_ACTION strings, BootReceiver filters. Keep
+    manifest receivers exported flags (BootReceiver must be exported=true for
+    system broadcasts; others false).
+13. Source strings "APP" and "CHATBOT" are stored in DB + shown in History
+    filter chips (ALL/APP/CHATBOT). Direction strings exactly "BUY"/"SELL".
+14. Release minify is off; if enabled, add keep rules or JSON/reflection-free
+    code stays fine but Compose/WorkManager rules may be needed.
+15. Edge/Compose: all UI calls stores/prefs synchronously on main thread for
+    small reads; network is on IO. New network calls must NOT be on main.
+16. App has no Application class; initialization happens in MainActivity.
+    Components reached without opening MainActivity (BootReceiver, Worker,
+    AlarmReceiver after boot, service START_STICKY) read defaults inline in
+    BtcScanEngine/KeyStore. Don't rely on seedDefaults having run for runtime
+    behavior (it usually has, since app was opened once to enable scanning).
+17. Tests run on JVM; keep pure logic free of android.* imports.
+
+18. Disclaimers must stay visible: DisclaimerGate must block first use until
+    accepted, and every tab must keep a RiskBanner/RiskDisclaimerCard +
+    notifications/AI prompt must keep the not-financial-advice wording.
+    Do not make the gate dismissible without storing acceptance.
+
+KNOWN ISSUES / QUIRKS (documented, NOT fixed unless user asks):
+  K1  Notification id collision XAU (1002) vs foreground service (1002) —
+      BtcScanEngine.kt:271 vs BtcScannerService.kt:120.
+  K2  Settings scanner Save/validation banner only rendered in API keys card
+      (MainActivity.kt:900-902; set at 940/942/952).
+  K3  batteryExempt not refreshed on resume (MainActivity.kt:126,203-206).
+  K4  TwelveData candles have openTime=0 -> XAU/EUR dedupe by wall-clock
+      minute instead of candle open minute (MarketData.kt:110-117,
+      BtcScanEngine.kt:159).
+  K5  buildMarketSummary includes stale price lines after fetch error because
+      it checks price != "—" not status (BtcScanEngine.kt:239).
+  K6  "Scan All Now" works even when scanner paused and does not reschedule
+      alarm/worker (MainActivity.kt:192-201).
+  K7  Service loop doesn't check scanner_running; relies on explicit stop.
+  K8  service_alive flag is in-memory persisted; process kill may leave it
+      stale until restart/stop.
+  K9  Plaintext API key storage + "Show" toggle (no encryption).
+  K10 Compose Icons.Filled.Chat deprecation warning MainActivity.kt:229.
+  K11 HistoryTab list doesn't live-refresh if a scan inserts while tab open.
+  K12 "Saved setup" pill lost after reloading chat from DB (extractedSetup not
+      persisted).
+  K13 No error body parsing for Binance non-200 (just "HTTP code").
+  K14 Multiple [SETUP] lines in one AI reply: only first is parsed.
+
+--------------------------------------------------------------------------------
+14. VERIFY AFTER EVERY EDIT (checklist)
+--------------------------------------------------------------------------------
+[ ] `adev ./gradlew testDebugUnitTest assembleDebug --console=plain` succeeds
+    (12+ tests, 0 failures; APK produced at app/build/outputs/apk/debug/).
+[ ] If pure logic changed, added/updated tests in CoreLogicTest.kt.
+[ ] Updated this file: changed behavior, new line numbers for every touched
+    symbol AND any symbol after insertion/deletion points in the same file,
+    new pref keys/DB columns/permissions/ids/secrets if any, and "Last verified"
+    line at top.
+[ ] Do not commit build outputs (.gradle, .kotlin, build, app/build).
+[ ] Mention any new known issue/quirk here instead of silently working around.
+[ ] If build config/versions changed, update section 2.
+
+--------------------------------------------------------------------------------
+15. CHANGE LOG OF THIS DOCUMENT (newest first)
+--------------------------------------------------------------------------------
+2027-01-01  v1.1.0 rebased onto origin/main 5ba7448 (Fix TwelveData interval:
+            use 1min instead of Binance 1m; surface API error messages).
+            MarketData.kt 122 -> 140 L: constants split into BINANCE_INTERVAL
+            "1m" (line 46) and TWELVEDATA_INTERVAL "1min" (line 48); new URL
+            builders (58-64), errorMessage (66-73), non-2xx body read via
+            errorStream; fetchBinance 75-100, fetchTwelveData 102-139.
+            CoreLogicTest.kt 153 -> 167 L, 12 -> 13 tests (new test
+            marketUrlsUseCorrectOneMinuteIntervals at 154-166). Doc line refs
+            updated for MarketData + tests. No other files changed by rebase.
+2027-01-01  v1.1.0: added risk disclaimers/alerts everywhere (DisclaimerUi.kt:
+            DisclaimerGate first-run dialog, RiskBanner on Dashboard/History/AI
+            Chat, RiskDisclaimerCard in Settings, notification + AI prompt
+            disclaimers), README.md + DISCLAIMER.md, versionCode 2 /
+            versionName 1.1.0. MainActivity.kt line count 1028 -> 1040; all
+            MainActivity line refs in this doc shifted (mapping: old <=220 same;
+            221-383 +1; 384-596 +3; 597-780 +5; 781-798 +7; 799-951 +10;
+            >=952 +12). New prefs key: scanner.disclaimer_accepted (default
+            false). Other Kotlin files kept identical line numbers (same-line
+            edits only). Added section 11A + invariant 18.
+2027-01-01  Initial full analysis at commit d4933c6. All Kotlin sources,
+            resources, manifest, Gradle files, CI workflow, tests read.
+            Document covers architecture, scheduling, scanner, strategies,
+            indicators, keys/rotation, AI chat, storage schemas, signing/CI,
+            UI line map, edit map, invariants, known issues, checklist.

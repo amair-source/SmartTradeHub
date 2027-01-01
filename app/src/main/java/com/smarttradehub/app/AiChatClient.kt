@@ -39,7 +39,7 @@ object AiChatClient {
         val systemPrompt = """
             You are SmartTrade Hub AI Analyst. Analyze the live market data provided below for: ${selectedAssets.joinToString(", ") { it.label }}.
             Strategy context: Fibonacci 61.8% retracement, VWAP(24), EMA(8/21), RSI(14), ATR(14).
-            Provide concise, actionable market insights and the highest-probability setup.
+            Provide concise, actionable market insights and the highest-probability setup. You are not a licensed financial advisor; never guarantee profits and always state that this is not financial advice.
             If you recommend a concrete trade setup, include ONE line at the end: [SETUP: ASSET_ID|BUY_OR_SELL|ENTRY_PRICE|SL_PRICE|TP_PRICE]
 
             LIVE MARKET DATA:

@@ -96,7 +96,7 @@ class BtcScannerService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("SmartTrade Hub • 24/7 scanning")
-            .setContentText("BTC, Gold & EUR every ${interval}min")
+            .setContentText("BTC, Gold & EUR every ${interval}min • Not financial advice")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

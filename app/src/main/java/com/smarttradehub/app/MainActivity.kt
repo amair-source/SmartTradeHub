@@ -218,6 +218,7 @@ fun SmartTradeApp(activity: ComponentActivity, prefs: SharedPreferences) {
             }
         }
     }
+    DisclaimerGate(prefs)
 }
 
 @Composable
@@ -381,8 +382,10 @@ private fun DashboardTab(
             AssetCard(state = state, shimmerShift = shimmerShift)
         }
 
+        RiskBanner()
+
         Text(
-            text = "Strategies: Fib/VWAP/EMA, Bollinger, Breakout, RSI Extreme • Fixed ATR SL/TP only (no trailing).",
+            text = "Strategies: Fib/VWAP/EMA, Bollinger, Breakout, RSI Extreme • Fixed ATR SL/TP only (no trailing). Not financial advice.",
             style = MaterialTheme.typography.bodySmall,
             color = TextMuted,
             textAlign = TextAlign.Center,
@@ -594,6 +597,8 @@ private fun HistoryTab(activity: ComponentActivity) {
             }
         }
 
+        RiskBanner("⚠ Saved setups and signals are for information only — not financial advice. Verify before acting.")
+
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("ALL" to "All Sources", "APP" to "App Scanner", "CHATBOT" to "AI Chatbot").forEach { (id, label) ->
                 FilterChip(selected = sourceFilter == id, onClick = { sourceFilter = id; reload() }, label = { Text(label) })
@@ -670,7 +675,7 @@ private fun AiChatTab(activity: ComponentActivity) {
             val saved = historyStore.getMessages(sessionId)
             withContext(Dispatchers.Main) {
                 if (saved.isEmpty()) {
-                    messages.add(ChatMessage("assistant", "New chat started. Ask about BTC, Gold, or EUR."))
+                    messages.add(ChatMessage("assistant", "New chat started. Ask about BTC, Gold, or EUR. Not financial advice."))
                 } else {
                     messages.addAll(saved.map { ChatMessage(it.role, it.text, it.providerLabel) })
                 }
@@ -778,6 +783,8 @@ private fun AiChatTab(activity: ComponentActivity) {
                     }
                 }
 
+                RiskBanner(Disclaimers.AI_NOTE)
+
                 OutlinedTextField(
                     value = customModel,
                     onValueChange = { newValue -> customModel = newValue; KeyStore.setAiModel(activity, selectedProvider, newValue.trim()) },
@@ -796,6 +803,9 @@ private fun AiChatTab(activity: ComponentActivity) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(if (isUser) "YOU" else (msg.providerLabel.ifBlank { "AI ANALYST" }), style = MaterialTheme.typography.labelSmall, color = if (isUser) AccentViolet else AccentCyan, fontWeight = FontWeight.Bold)
                                     Text(msg.text, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                                    if (!isUser) {
+                                        Text("Not financial advice — AI can be wrong.", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                    }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         TextButton(onClick = { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SmartTrade Hub chat", msg.text)) }) { Text("Copy", color = TextMuted) }
                                         if (msg.extractedSetup != null) StatusPill("Saved setup", BullGreen)
@@ -949,6 +959,8 @@ private fun SettingsTab(
                 }
             }
         }
+
+        RiskDisclaimerCard()
     }
 }
 

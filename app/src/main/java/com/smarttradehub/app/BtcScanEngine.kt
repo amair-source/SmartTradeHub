@@ -262,7 +262,7 @@ object BtcScanEngine {
             .setContentText(text)
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "$strategyName (Fixed SL/TP)\n$text\nConfidence ${(signal.confidence * 100).toInt()}%  •  RSI ${String.format(Locale.US, "%.1f", signal.rsi)}"
+                    "$strategyName (Fixed SL/TP)\n$text\nConfidence ${(signal.confidence * 100).toInt()}%  •  RSI ${String.format(Locale.US, "%.1f", signal.rsi)}\nNot financial advice. Trading involves risk."
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
