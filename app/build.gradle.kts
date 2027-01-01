@@ -23,6 +23,33 @@ android {
     buildFeatures {
         compose = true
     }
+
+    val stableKeystore = System.getenv("KEYSTORE_PATH")
+    signingConfigs {
+        if (!stableKeystore.isNullOrBlank()) {
+            create("stable") {
+                storeFile = file(stableKeystore)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            if (!stableKeystore.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
+        }
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = if (!stableKeystore.isNullOrBlank()) {
+                signingConfigs.getByName("stable")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+        }
+    }
 }
 
 dependencies {
