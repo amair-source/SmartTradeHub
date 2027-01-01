@@ -10,7 +10,12 @@ class BootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val prefs = BtcScanEngine.prefs(context)
         if (prefs.getBoolean("scanner_running", false)) {
-            BtcScannerService.start(context)
+            try {
+                BtcScannerService.start(context)
+            } catch (_: Exception) {
+                // Fall back to the WorkManager safety net if the foreground service can't start.
+                BtcScanEngine.prefs(context).edit().putBoolean("service_alive", false).apply()
+            }
         }
     }
 }

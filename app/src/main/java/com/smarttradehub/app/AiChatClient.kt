@@ -14,18 +14,24 @@ data class ChatMessage(
 )
 
 object AiChatClient {
+    const val MAX_HISTORY_MESSAGES = 12
+
     fun ask(
         context: Context,
         provider: AiProvider,
         apiKey: String,
         userPrompt: String,
         marketSummary: String,
-        selectedAssets: List<Asset>
+        selectedAssets: List<Asset>,
+        history: List<ChatMessage> = emptyList()
     ): Result<ChatMessage> {
         if (apiKey.isBlank()) {
             return Result.failure(IllegalStateException("Missing ${provider.label} API key."))
         }
-        
+        if (selectedAssets.isEmpty()) {
+            return Result.failure(IllegalStateException("Select at least one asset."))
+        }
+
         val filteredData = marketSummary.lines().filter { line ->
             selectedAssets.any { line.contains(it.id) }
         }.joinToString("\n")
@@ -35,16 +41,21 @@ object AiChatClient {
             Strategy context: Fibonacci 61.8% retracement, VWAP(24), EMA(8/21), RSI(14), ATR(14).
             Provide concise, actionable market insights and the highest-probability setup.
             If you recommend a concrete trade setup, include ONE line at the end: [SETUP: ASSET_ID|BUY_OR_SELL|ENTRY_PRICE|SL_PRICE|TP_PRICE]
-            
+
             LIVE MARKET DATA:
             $filteredData
         """.trimIndent()
 
+        val priorTurns = history
+            .filter { (it.role == "user" || it.role == "assistant") && it.text.isNotBlank() }
+            .filterNot { it.text.startsWith("Error (") || it.text.startsWith("New chat started") }
+            .takeLast(MAX_HISTORY_MESSAGES)
+
         return try {
             val reply = when (provider) {
-                AiProvider.GEMINI, AiProvider.GEMINI_FLASH_LITE -> callGemini(provider, apiKey, systemPrompt, userPrompt, context)
-                AiProvider.OPENROUTER_FREE_ROUTER -> callOpenRouterResponses(apiKey, systemPrompt, userPrompt, context)
-                AiProvider.OPENROUTER, AiProvider.GROQ, AiProvider.NVIDIA -> callOpenAiCompatible(provider, apiKey, systemPrompt, userPrompt, context)
+                AiProvider.GEMINI -> callGemini(provider, apiKey, systemPrompt, userPrompt, priorTurns, context)
+                AiProvider.OPENROUTER, AiProvider.GROQ, AiProvider.NVIDIA ->
+                    callOpenAiCompatible(provider, apiKey, systemPrompt, userPrompt, priorTurns, context)
             }
             val setup = parseSetup(reply, provider.label)
             if (setup != null) {
@@ -56,9 +67,16 @@ object AiChatClient {
         }
     }
 
-    private fun callGemini(provider: AiProvider, apiKey: String, systemPrompt: String, userPrompt: String, context: Context): String {
-        val model = KeyStore.getAiModel(context, provider).ifBlank { provider.model }
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+    private fun callGemini(
+        provider: AiProvider,
+        apiKey: String,
+        systemPrompt: String,
+        userPrompt: String,
+        history: List<ChatMessage>,
+        context: Context
+    ): String {
+        val model = KeyStore.getAiModel(context, provider)
+        val endpoint = "${provider.endpoint}/$model:generateContent"
         val url = URL(endpoint)
         val conn = url.openConnection() as HttpURLConnection
         conn.connectTimeout = 20000
@@ -68,14 +86,23 @@ object AiChatClient {
         conn.setRequestProperty("x-goog-api-key", apiKey)
         conn.doOutput = true
 
+        val contents = JSONArray()
+        history.forEach { msg ->
+            contents.put(JSONObject().apply {
+                put("role", if (msg.role == "assistant") "model" else "user")
+                put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
+            })
+        }
+        contents.put(JSONObject().apply {
+            put("role", "user")
+            put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+        })
+
         val payload = JSONObject().apply {
             put("systemInstruction", JSONObject().apply {
                 put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
             })
-            put("contents", JSONArray().put(JSONObject().apply {
-                put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-            }))
+            put("contents", contents)
         }
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
@@ -86,41 +113,14 @@ object AiChatClient {
             .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text").trim()
     }
 
-    private fun callOpenRouterResponses(apiKey: String, systemPrompt: String, userPrompt: String, context: Context): String {
-        val connection = URL("https://openrouter.ai/api/v1/responses").openConnection() as HttpURLConnection
-        connection.connectTimeout = 20000
-        connection.readTimeout = 30000
-        connection.requestMethod = "POST"
-        connection.setRequestProperty("Content-Type", "application/json")
-        connection.setRequestProperty("Authorization", "Bearer $apiKey")
-        connection.setRequestProperty("HTTP-Referer", "https://smarttradehub.local")
-        connection.setRequestProperty("X-Title", "SmartTrade Hub")
-        connection.doOutput = true
-        val payload = JSONObject().apply {
-            put("model", KeyStore.getAiModel(context, AiProvider.OPENROUTER_FREE_ROUTER))
-            put("input", "$systemPrompt\n\nUSER: $userPrompt")
-        }
-        connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-        val code = connection.responseCode
-        val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-        connection.disconnect()
-        if (code !in 200..299) throw IllegalStateException("OpenRouter HTTP $code: ${body.take(240)}")
-        val json = JSONObject(body)
-        val direct = json.optString("output_text")
-        if (direct.isNotBlank()) return direct.trim()
-        val output = json.optJSONArray("output") ?: throw IllegalStateException("OpenRouter response did not include output text")
-        for (i in 0 until output.length()) {
-            val item = output.optJSONObject(i) ?: continue
-            val content = item.optJSONArray("content") ?: continue
-            for (j in 0 until content.length()) {
-                val text = content.optJSONObject(j)?.optString("text").orEmpty()
-                if (text.isNotBlank()) return text.trim()
-            }
-        }
-        throw IllegalStateException("OpenRouter response did not include output text")
-    }
-
-    private fun callOpenAiCompatible(provider: AiProvider, apiKey: String, systemPrompt: String, userPrompt: String, context: Context): String {
+    private fun callOpenAiCompatible(
+        provider: AiProvider,
+        apiKey: String,
+        systemPrompt: String,
+        userPrompt: String,
+        history: List<ChatMessage>,
+        context: Context
+    ): String {
         val model = KeyStore.getAiModel(context, provider)
         val url = URL(provider.endpoint)
         val conn = url.openConnection() as HttpURLConnection
@@ -129,18 +129,22 @@ object AiChatClient {
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Authorization", "Bearer $apiKey")
-        if (provider == AiProvider.OPENROUTER || provider == AiProvider.OPENROUTER_FREE_ROUTER) {
+        if (provider == AiProvider.OPENROUTER) {
             conn.setRequestProperty("HTTP-Referer", "https://smarttradehub.local")
-            conn.setRequestProperty("X-Title", "SmartTrade Hub")
+            conn.setRequestProperty("X-Title", "Smart Trade Hub")
         }
         conn.doOutput = true
 
+        val messages = JSONArray()
+        messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        history.forEach { msg ->
+            messages.put(JSONObject().put("role", msg.role).put("content", msg.text))
+        }
+        messages.put(JSONObject().put("role", "user").put("content", userPrompt))
+
         val payload = JSONObject().apply {
             put("model", model)
-            put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", systemPrompt))
-                put(JSONObject().put("role", "user").put("content", userPrompt))
-            })
+            put("messages", messages)
             put("temperature", 0.3)
         }
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -152,20 +156,28 @@ object AiChatClient {
             .getJSONObject("message").getString("content").trim()
     }
 
-    private fun parseSetup(text: String, providerLabel: String): TradeRecord? {
+    internal fun parseSetup(text: String, providerLabel: String, now: Long = System.currentTimeMillis()): TradeRecord? {
         val regex = Regex("""\[SETUP:\s*([A-Z0-9/]+)\s*\|\s*(BUY|SELL)\s*\|\s*([0-9.,]+)\s*\|\s*([0-9.,]+)\s*\|\s*([0-9.,]+)\s*]""", RegexOption.IGNORE_CASE)
         val match = regex.find(text) ?: return null
         val rawAsset = match.groupValues[1].uppercase().replace("/", "")
-        val asset = Asset.byId(rawAsset)
+        val asset = Asset.find(rawAsset) ?: return null
+        val entry = match.groupValues[3].replace(",", "").toDoubleOrNull() ?: return null
+        val stopLoss = match.groupValues[4].replace(",", "").toDoubleOrNull() ?: return null
+        val takeProfit = match.groupValues[5].replace(",", "").toDoubleOrNull() ?: return null
+        val direction = match.groupValues[2].uppercase()
+        if (entry <= 0.0 || stopLoss <= 0.0 || takeProfit <= 0.0) return null
+        // Reject setups whose stop/target sit on the wrong side of the entry.
+        val validRisk = if (direction == "BUY") stopLoss < entry && takeProfit > entry else stopLoss > entry && takeProfit < entry
+        if (!validRisk) return null
         return TradeRecord(
-            timestamp = System.currentTimeMillis(),
+            timestamp = now,
             assetId = asset.id,
             assetLabel = asset.label,
             source = "CHATBOT",
-            direction = match.groupValues[2].uppercase(),
-            entry = match.groupValues[3].replace(",", "").toDoubleOrNull() ?: 0.0,
-            stopLoss = match.groupValues[4].replace(",", "").toDoubleOrNull() ?: 0.0,
-            takeProfit = match.groupValues[5].replace(",", "").toDoubleOrNull() ?: 0.0,
+            direction = direction,
+            entry = entry,
+            stopLoss = stopLoss,
+            takeProfit = takeProfit,
             confidence = 0.75,
             rsi = 0.0,
             notes = "Suggested by $providerLabel"

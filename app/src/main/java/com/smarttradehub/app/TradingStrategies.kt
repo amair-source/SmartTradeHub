@@ -30,6 +30,11 @@ object Strategies {
 
     fun byId(id: String): TradingStrategy? = all.find { it.id == id }
 
+    /**
+     * Runs every enabled strategy in fixed priority order and returns the first signal
+     * together with the label of the strategy that produced it. A strategy that is not
+     * enabled is never evaluated, so it can never produce a signal.
+     */
     fun analyzeAll(
         candles: List<Candle>,
         enabledIds: Set<String>,
@@ -50,14 +55,15 @@ class FibVwapEmaStrategy : TradingStrategy {
 
     override fun analyze(candles: List<Candle>, params: StrategyParams): Signal? {
         if (candles.size < maxOf(60, params.emaSlowPeriod + 5) || params.fibWindow < 10) return null
+        val current = candles.last()
+        if (current.close <= 0.0) return null
         val closes = candles.map { it.close }
-        val rsiValues = rsi(closes, 14)
+        val rsiValues = Indicators.rsi(closes, 14)
         val previousRsi = rsiValues[rsiValues.lastIndex - 1]
         val currentRsi = rsiValues.last()
-        val current = candles.last()
-        val vwap = rollingVwap(candles, params.vwapPeriod).last()
-        val fastEma = ema(closes, params.emaFastPeriod).last()
-        val slowEma = ema(closes, params.emaSlowPeriod).last()
+        val vwap = Indicators.rollingVwap(candles, params.vwapPeriod).last()
+        val fastEma = Indicators.ema(closes, params.emaFastPeriod).last()
+        val slowEma = Indicators.ema(closes, params.emaSlowPeriod).last()
         val recent = candles.takeLast(params.fibWindow)
         val swingHigh = recent.maxOf { it.high }
         val swingLow = recent.minOf { it.low }
@@ -67,10 +73,10 @@ class FibVwapEmaStrategy : TradingStrategy {
         val sell = fastEma < slowEma && current.close < vwap && current.close >= fib618 * 0.98 && current.close <= swingHigh && previousRsi >= 70.0 && currentRsi < 70.0
         if (!buy && !sell) return null
         val direction = if (buy) "BUY" else "SELL"
-        val atrVal = atr(candles, 14).coerceAtLeast(current.close * 0.0005)
+        val atrVal = Indicators.atr(candles, 14).coerceAtLeast(current.close * 0.0005)
         val stop = if (buy) current.close - atrVal * params.stopAtrMultiplier else current.close + atrVal * params.stopAtrMultiplier
         val target = if (buy) current.close + atrVal * params.targetAtrMultiplier else current.close - atrVal * params.targetAtrMultiplier
-        val confidence = min(1.0, 0.5 + min(0.25, abs(currentRsi - 50.0) / 100.0))
+        val confidence = min(1.0, BtcAnalyzer.baseConfidence(currentRsi) + BtcAnalyzer.volumeConfidenceBonus(candles))
         return Signal(direction, current.close, stop, target, confidence, currentRsi)
     }
 }
@@ -82,17 +88,31 @@ class BollingerReversionStrategy : TradingStrategy {
     override fun analyze(candles: List<Candle>, params: StrategyParams): Signal? {
         if (candles.size < 50) return null
         val closes = candles.map { it.close }
+        val current = candles.last().close
+        if (current <= 0.0) return null
         val recent = closes.takeLast(20)
         val mean = recent.average()
         val variance = recent.sumOf { (it - mean) * (it - mean) } / recent.size
         val stdDev = sqrt(variance)
         if (stdDev <= 0.0) return null
-        val current = candles.last().close
-        val atrVal = atr(candles, 14).coerceAtLeast(current * 0.0005)
+        val atrVal = Indicators.atr(candles, 14).coerceAtLeast(current * 0.0005)
+        val stopMultiplier = params.stopAtrMultiplier
+        val targetMultiplier = params.targetAtrMultiplier
         val confidence = min(1.0, 0.5 + abs(current - mean) / (stdDev * 6.0))
+        val rsiNow = Indicators.rsi(closes, 14).last()
         return when {
-            current < mean - 2.0 * stdDev -> Signal("BUY", current, current - atrVal * params.stopAtrMultiplier, mean, confidence, rsi(closes, 14).last())
-            current > mean + 2.0 * stdDev -> Signal("SELL", current, current + atrVal * params.stopAtrMultiplier, mean, confidence, rsi(closes, 14).last())
+            current < mean - 2.0 * stdDev -> Signal(
+                "BUY", current,
+                current - atrVal * stopMultiplier,
+                current + atrVal * targetMultiplier,
+                confidence, rsiNow
+            )
+            current > mean + 2.0 * stdDev -> Signal(
+                "SELL", current,
+                current + atrVal * stopMultiplier,
+                current - atrVal * targetMultiplier,
+                confidence, rsiNow
+            )
             else -> null
         }
     }
@@ -104,16 +124,29 @@ class BreakoutMomentumStrategy : TradingStrategy {
 
     override fun analyze(candles: List<Candle>, params: StrategyParams): Signal? {
         if (candles.size < 30) return null
-        val recent = candles.dropLast(1).takeLast(params.fibWindow)
+        val current = candles.last().close
+        if (current <= 0.0) return null
+        val recent = candles.dropLast(1).takeLast(params.fibWindow.coerceAtLeast(1))
+        if (recent.isEmpty()) return null
         val high = recent.maxOf { it.high }
         val low = recent.minOf { it.low }
-        val current = candles.last().close
-        val atrVal = atr(candles, 14).coerceAtLeast(current * 0.0005)
-        val avgVol = candles.takeLast(20).map { it.volume }.average().coerceAtLeast(1.0)
-        val volBoost = if (candles.last().volume > avgVol * 1.2) 0.1 else 0.0
+        val atrVal = Indicators.atr(candles, 14).coerceAtLeast(current * 0.0005)
+        val avgVol = candles.takeLast(20).map { it.volume }.average()
+        val volBoost = if (avgVol > 0.0 && candles.last().volume > avgVol * 1.2) 0.1 else 0.0
+        val rsiNow = Indicators.rsi(candles.map { it.close }, 14).last()
         return when {
-            current > high + atrVal * 0.2 -> Signal("BUY", current, current - atrVal * params.stopAtrMultiplier, current + atrVal * params.targetAtrMultiplier, min(1.0, 0.55 + volBoost), rsi(candles.map { it.close }, 14).last())
-            current < low - atrVal * 0.2 -> Signal("SELL", current, current + atrVal * params.stopAtrMultiplier, current - atrVal * params.targetAtrMultiplier, min(1.0, 0.55 + volBoost), rsi(candles.map { it.close }, 14).last())
+            current > high + atrVal * 0.2 -> Signal(
+                "BUY", current,
+                current - atrVal * params.stopAtrMultiplier,
+                current + atrVal * params.targetAtrMultiplier,
+                min(1.0, 0.55 + volBoost), rsiNow
+            )
+            current < low - atrVal * 0.2 -> Signal(
+                "SELL", current,
+                current + atrVal * params.stopAtrMultiplier,
+                current - atrVal * params.targetAtrMultiplier,
+                min(1.0, 0.55 + volBoost), rsiNow
+            )
             else -> null
         }
     }
@@ -125,57 +158,27 @@ class RsiExtremeStrategy : TradingStrategy {
 
     override fun analyze(candles: List<Candle>, params: StrategyParams): Signal? {
         if (candles.size < 40) return null
+        val current = candles.last().close
+        if (current <= 0.0) return null
         val closes = candles.map { it.close }
-        val rsiValues = rsi(closes, 14)
+        val rsiValues = Indicators.rsi(closes, 14)
         val prev = rsiValues[rsiValues.lastIndex - 1]
         val curr = rsiValues.last()
-        val current = candles.last().close
-        val atrVal = atr(candles, 14).coerceAtLeast(current * 0.0005)
+        val atrVal = Indicators.atr(candles, 14).coerceAtLeast(current * 0.0005)
         return when {
-            prev <= 25.0 && curr > prev -> Signal("BUY", current, current - atrVal * params.stopAtrMultiplier, current + atrVal * params.targetAtrMultiplier, 0.65, curr)
-            prev >= 75.0 && curr < prev -> Signal("SELL", current, current + atrVal * params.stopAtrMultiplier, current - atrVal * params.targetAtrMultiplier, 0.65, curr)
+            prev <= 25.0 && curr > prev -> Signal(
+                "BUY", current,
+                current - atrVal * params.stopAtrMultiplier,
+                current + atrVal * params.targetAtrMultiplier,
+                0.65, curr
+            )
+            prev >= 75.0 && curr < prev -> Signal(
+                "SELL", current,
+                current + atrVal * params.stopAtrMultiplier,
+                current - atrVal * params.targetAtrMultiplier,
+                0.65, curr
+            )
             else -> null
         }
     }
-}
-
-private fun ema(values: List<Double>, period: Int): List<Double> {
-    val output = MutableList(values.size) { values.first() }
-    val alpha = 2.0 / (period + 1)
-    for (i in 1 until values.size) output[i] = values[i] * alpha + output[i - 1] * (1 - alpha)
-    return output
-}
-
-private fun rsi(values: List<Double>, period: Int): List<Double> {
-    val output = MutableList(values.size) { 50.0 }
-    for (i in period until values.size) {
-        var gain = 0.0
-        var loss = 0.0
-        for (j in i - period + 1..i) {
-            val delta = values[j] - values[j - 1]
-            if (delta >= 0) gain += delta else loss -= delta
-        }
-        val avgLoss = loss / period
-        output[i] = if (avgLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + (gain / period) / avgLoss)
-    }
-    return output
-}
-
-private fun rollingVwap(candles: List<Candle>, period: Int): List<Double> = candles.indices.map { i ->
-    val window = candles.subList(max(0, i - period + 1), i + 1)
-    val volume = window.sumOf { it.volume }
-    if (volume <= 0.0) {
-        window.map { (it.high + it.low + it.close) / 3.0 }.average()
-    } else {
-        window.sumOf { ((it.high + it.low + it.close) / 3.0) * it.volume } / volume
-    }
-}
-
-private fun atr(candles: List<Candle>, period: Int): Double {
-    val start = max(1, candles.size - period)
-    val ranges = (start until candles.size).map { i ->
-        val previous = candles[i - 1].close
-        max(candles[i].high - candles[i].low, max(abs(candles[i].high - previous), abs(candles[i].low - previous)))
-    }
-    return ranges.average()
 }

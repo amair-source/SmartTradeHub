@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -381,7 +382,7 @@ private fun DashboardTab(
         }
 
         Text(
-            text = "Strategy: Fib 61.8% + VWAP(24) + EMA(8/21) + RSI(14) • Fixed SL/TP only (no trailing).",
+            text = "Strategies: Fib/VWAP/EMA, Bollinger, Breakout, RSI Extreme • Fixed ATR SL/TP only (no trailing).",
             style = MaterialTheme.typography.bodySmall,
             color = TextMuted,
             textAlign = TextAlign.Center,
@@ -574,10 +575,10 @@ private fun HistoryTab(activity: ComponentActivity) {
     var sourceFilter by remember { mutableStateOf("ALL") }
     var assetFilter by remember { mutableStateOf("ALL") }
     var directionFilter by remember { mutableStateOf("ALL") }
-    var trades by remember { mutableStateOf(store.query(assetFilter, sourceFilter)) }
+    var trades by remember { mutableStateOf(store.query(assetFilter, sourceFilter, directionFilter)) }
 
     fun reload() {
-        trades = store.query(assetFilter, sourceFilter)
+        trades = store.query(assetFilter, sourceFilter, directionFilter)
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -659,7 +660,7 @@ private fun AiChatTab(activity: ComponentActivity) {
     var prompt by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var selectedProvider by remember { mutableStateOf(KeyStore.getSelectedProvider(activity)) }
-    var customModel by remember { mutableStateOf(KeyStore.getAiModel(activity, selectedProvider)) }
+    var customModel by remember { mutableStateOf(KeyStore.getAiModelOverride(activity, selectedProvider)) }
     val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
 
     fun loadMessages(sessionId: Long) {
@@ -682,28 +683,31 @@ private fun AiChatTab(activity: ComponentActivity) {
     fun sendPrompt(text: String) {
         if (text.isBlank() || isLoading) return
         val userText = text.trim()
+        // Previous turns (without the new user message, which is sent separately).
+        val priorHistory = messages.toList()
+        val sessionId = activeSessionId
         prompt = ""
         messages.add(ChatMessage("user", userText))
         scope.launch(Dispatchers.IO) {
-            historyStore.insert(ChatMessagePersistent(sessionId = activeSessionId, role = "user", text = userText, providerLabel = selectedProvider.label, timestamp = System.currentTimeMillis()))
+            historyStore.insert(ChatMessagePersistent(sessionId = sessionId, role = "user", text = userText, providerLabel = selectedProvider.label, timestamp = System.currentTimeMillis()))
         }
         isLoading = true
         scope.launch {
             val apiKey = KeyStore.getAiKey(activity, selectedProvider)
             val summary = BtcScanEngine.buildMarketSummary(activity)
             val result = withContext(Dispatchers.IO) {
-                AiChatClient.ask(activity, selectedProvider, apiKey, userText, summary, Asset.entries)
+                AiChatClient.ask(activity, selectedProvider, apiKey, userText, summary, Asset.entries, priorHistory)
             }
             result.onSuccess { msg ->
                 messages.add(msg)
                 scope.launch(Dispatchers.IO) {
-                    historyStore.insert(ChatMessagePersistent(sessionId = activeSessionId, role = "assistant", text = msg.text, providerLabel = msg.providerLabel, timestamp = System.currentTimeMillis()))
+                    historyStore.insert(ChatMessagePersistent(sessionId = sessionId, role = "assistant", text = msg.text, providerLabel = msg.providerLabel, timestamp = System.currentTimeMillis()))
                 }
             }.onFailure { err ->
                 val error = "Error (" + selectedProvider.label + "): " + err.message
                 messages.add(ChatMessage("assistant", error, selectedProvider.label))
                 scope.launch(Dispatchers.IO) {
-                    historyStore.insert(ChatMessagePersistent(sessionId = activeSessionId, role = "assistant", text = error, providerLabel = selectedProvider.label, timestamp = System.currentTimeMillis()))
+                    historyStore.insert(ChatMessagePersistent(sessionId = sessionId, role = "assistant", text = error, providerLabel = selectedProvider.label, timestamp = System.currentTimeMillis()))
                 }
             }
             isLoading = false
@@ -727,11 +731,25 @@ private fun AiChatTab(activity: ComponentActivity) {
                     }
                 )
                 sessions.forEach { session ->
-                    NavigationDrawerItem(
-                        label = { Text(session.title) },
-                        selected = activeSessionId == session.id,
-                        onClick = { loadMessages(session.id); scope.launch { drawerState.close() } }
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NavigationDrawerItem(
+                            label = { Text(session.title) },
+                            selected = activeSessionId == session.id,
+                            onClick = { loadMessages(session.id); scope.launch { drawerState.close() } },
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = {
+                            historyStore.deleteSession(session.id)
+                            sessions = historyStore.getSessions()
+                            if (activeSessionId == session.id) {
+                                val nextId = sessions.firstOrNull()?.id ?: historyStore.createSession("New Chat")
+                                sessions = historyStore.getSessions()
+                                loadMessages(nextId)
+                            }
+                        }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Delete chat", tint = TextMuted)
+                        }
+                    }
                 }
             }
         }
@@ -747,13 +765,13 @@ private fun AiChatTab(activity: ComponentActivity) {
             Column(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AiProvider.entries.forEach { provider ->
-                        val hasKey = KeyStore.getAiKey(activity, provider).isNotBlank()
+                        val hasKey = KeyStore.hasAiKeys(activity, provider)
                         FilterChip(
                             selected = selectedProvider == provider,
                             onClick = {
                                 selectedProvider = provider
                                 KeyStore.setSelectedProvider(activity, provider)
-                                customModel = KeyStore.getAiModel(activity, provider)
+                                customModel = KeyStore.getAiModelOverride(activity, provider)
                             },
                             label = { Text("${provider.label}${if (hasKey) "" else " (No Key)"}") }
                         )
@@ -807,10 +825,10 @@ private fun SettingsTab(
     var openRouterKey by remember { mutableStateOf(KeyStore.getAiKeys(activity, AiProvider.OPENROUTER)) }
     var groqKey by remember { mutableStateOf(KeyStore.getAiKeys(activity, AiProvider.GROQ)) }
     var nvidiaKey by remember { mutableStateOf(KeyStore.getAiKeys(activity, AiProvider.NVIDIA)) }
-    var geminiModel by remember { mutableStateOf(KeyStore.getAiModel(activity, AiProvider.GEMINI)) }
-    var openRouterModel by remember { mutableStateOf(KeyStore.getAiModel(activity, AiProvider.OPENROUTER)) }
-    var groqModel by remember { mutableStateOf(KeyStore.getAiModel(activity, AiProvider.GROQ)) }
-    var nvidiaModel by remember { mutableStateOf(KeyStore.getAiModel(activity, AiProvider.NVIDIA)) }
+    var geminiModel by remember { mutableStateOf(KeyStore.getAiModelOverride(activity, AiProvider.GEMINI)) }
+    var openRouterModel by remember { mutableStateOf(KeyStore.getAiModelOverride(activity, AiProvider.OPENROUTER)) }
+    var groqModel by remember { mutableStateOf(KeyStore.getAiModelOverride(activity, AiProvider.GROQ)) }
+    var nvidiaModel by remember { mutableStateOf(KeyStore.getAiModelOverride(activity, AiProvider.NVIDIA)) }
     var showKeys by remember { mutableStateOf(false) }
     var savedBanner by remember { mutableStateOf("") }
 
@@ -844,8 +862,8 @@ private fun SettingsTab(
                 OutlinedTextField(value = tdKey, onValueChange = { tdKey = it }, label = { Text("TwelveData Keys (comma-separated, auto rotation)") }, singleLine = true, visualTransformation = vis, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = geminiKey, onValueChange = { geminiKey = it }, label = { Text("Gemini Keys (comma-separated, auto rotation)") }, singleLine = true, visualTransformation = vis, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = openRouterKey, onValueChange = { openRouterKey = it }, label = { Text("OpenRouter Keys (comma-separated, auto rotation)") }, singleLine = true, visualTransformation = vis, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = groqKey, onValueChange = { groqKey = it }, label = { Text("Groq API Key") }, singleLine = true, visualTransformation = vis, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = nvidiaKey, onValueChange = { nvidiaKey = it }, label = { Text("NVIDIA NIM API Key") }, singleLine = true, visualTransformation = vis, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = groqKey, onValueChange = { groqKey = it }, label = { Text("Groq Keys (comma-separated, auto rotation)") }, singleLine = true, visualTransformation = vis, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = nvidiaKey, onValueChange = { nvidiaKey = it }, label = { Text("NVIDIA NIM Keys (comma-separated, auto rotation)") }, singleLine = true, visualTransformation = vis, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = geminiModel, onValueChange = { geminiModel = it }, label = { Text("Gemini model override (empty = default)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = openRouterModel, onValueChange = { openRouterModel = it }, label = { Text("OpenRouter model override (empty = default)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = groqModel, onValueChange = { groqModel = it }, label = { Text("Groq model override (empty = default)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -906,15 +924,23 @@ private fun SettingsTab(
                 }
                 Button(
                     onClick = {
-                        prefs.edit()
-                            .putInt("interval_minutes", interval)
-                            .putString("sl_atr", slAtr)
-                            .putString("tp_atr", tpAtr)
-                            .putBoolean("notifications_enabled", notifications)
-                            .putString("enabled_strategies", selectedStrategies.joinToString(","))
-                            .commit()
-                        onIntervalChanged(interval)
-                        savedBanner = "Scanner settings saved."
+                        val slValue = slAtr.trim().toDoubleOrNull()
+                        val tpValue = tpAtr.trim().toDoubleOrNull()
+                        if (slValue == null || tpValue == null || slValue <= 0.0 || tpValue <= 0.0) {
+                            savedBanner = "Invalid SL/TP: enter positive ATR multipliers (e.g. 1.5 and 3.0)."
+                        } else if (selectedStrategies.isEmpty()) {
+                            savedBanner = "Select at least one strategy."
+                        } else {
+                            prefs.edit()
+                                .putInt("interval_minutes", interval)
+                                .putString("sl_atr", slValue.toString())
+                                .putString("tp_atr", tpValue.toString())
+                                .putBoolean("notifications_enabled", notifications)
+                                .putString("enabled_strategies", selectedStrategies.joinToString(","))
+                                .commit()
+                            onIntervalChanged(interval)
+                            savedBanner = "Scanner settings saved."
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -962,6 +988,7 @@ private fun seedDefaults(prefs: SharedPreferences) {
         if (!prefs.contains("ema_slow")) putInt("ema_slow", 21)
         if (!prefs.contains("sl_atr")) putString("sl_atr", "1.5")
         if (!prefs.contains("tp_atr")) putString("tp_atr", "3.0")
+        if (!prefs.contains("enabled_strategies")) putString("enabled_strategies", "fib_vwap_ema")
         apply()
     }
 }

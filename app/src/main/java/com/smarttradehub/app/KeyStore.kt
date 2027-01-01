@@ -7,7 +7,10 @@ object KeyStore {
     private const val PREFS_NAME = "smarttradehub_secure_keys"
 
     private fun prefs(context: Context): SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun splitKeys(raw: String): List<String> =
+        raw.split(",").map { it.trim() }.filter { it.isNotBlank() }
 
     fun setTwelveDataKeys(context: Context, keys: String) =
         prefs(context).edit().putString("twelve_data_keys", keys).commit()
@@ -16,12 +19,12 @@ object KeyStore {
         prefs(context).getString("twelve_data_keys", "") ?: ""
 
     fun getTwelveDataKey(context: Context): String {
-        val keys = prefs(context).getString("twelve_data_keys", "") ?: ""
-        if (keys.isBlank()) return ""
-        val keyList = keys.split(",").map { it.trim() }.filter { it.isNotBlank() }
-        val index = prefs(context).getInt("twelve_data_index", 0)
+        val keyList = splitKeys(getTwelveDataKeys(context))
+        if (keyList.isEmpty()) return ""
+        val prefs = prefs(context)
+        val index = prefs.getInt("twelve_data_index", 0)
         val key = keyList[index % keyList.size]
-        prefs(context).edit().putInt("twelve_data_index", (index + 1) % keyList.size).commit()
+        prefs.edit().putInt("twelve_data_index", (index + 1) % keyList.size).apply()
         return key
     }
 
@@ -31,21 +34,30 @@ object KeyStore {
     fun getAiKeys(context: Context, provider: AiProvider): String =
         prefs(context).getString("ai_keys_${provider.name}", "") ?: ""
 
+    /** True when at least one key is configured. Does not rotate the key index. */
+    fun hasAiKeys(context: Context, provider: AiProvider): Boolean =
+        splitKeys(getAiKeys(context, provider)).isNotEmpty()
+
     fun getAiKey(context: Context, provider: AiProvider): String {
-        val keys = prefs(context).getString("ai_keys_${provider.name}", "") ?: ""
-        if (keys.isBlank()) return ""
-        val keyList = keys.split(",").map { it.trim() }.filter { it.isNotBlank() }
-        val index = prefs(context).getInt("ai_keys_index_${provider.name}", 0)
+        val keyList = splitKeys(getAiKeys(context, provider))
+        if (keyList.isEmpty()) return ""
+        val prefs = prefs(context)
+        val index = prefs.getInt("ai_keys_index_${provider.name}", 0)
         val key = keyList[index % keyList.size]
-        prefs(context).edit().putInt("ai_keys_index_${provider.name}", (index + 1) % keyList.size).commit()
+        prefs.edit().putInt("ai_keys_index_${provider.name}", (index + 1) % keyList.size).apply()
         return key
     }
 
-    fun setAiModel(context: Context, provider: AiProvider, model: String) =
-        prefs(context).edit().putString("ai_model_${provider.name}", model).commit()
+    /** Raw user override as typed in the UI. Empty means "use the provider default". */
+    fun getAiModelOverride(context: Context, provider: AiProvider): String =
+        (prefs(context).getString("ai_model_${provider.name}", "") ?: "").trim()
 
+    fun setAiModel(context: Context, provider: AiProvider, model: String) =
+        prefs(context).edit().putString("ai_model_${provider.name}", model.trim()).commit()
+
+    /** Effective model used for API calls; falls back to the provider default. */
     fun getAiModel(context: Context, provider: AiProvider): String =
-        prefs(context).getString("ai_model_${provider.name}", "") ?: provider.model
+        getAiModelOverride(context, provider).ifBlank { provider.model }
 
     fun setSelectedProvider(context: Context, provider: AiProvider) =
         prefs(context).edit().putString("selected_provider", provider.name).commit()

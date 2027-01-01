@@ -63,31 +63,11 @@ class BtcScannerService : Service() {
         loopJob?.cancel()
         loopJob = scope.launch {
             while (isActive) {
-                // BTC always scans every 2-5 minutes
-                val btcInterval = prefs.getInt("btc_interval_minutes", 3).coerceIn(2, 5)
-                // Forex/Commodities scan every 5-60 minutes
-                val fxInterval = prefs.getInt("fx_interval_minutes", 15).coerceIn(5, 60)
-
-                // Run BTC scan
-                BtcScanEngine.runOnce(applicationContext, listOf(Asset.BTCUSDT))
-                refreshNotification()
-
-                // Wait for BTC interval before next cycle
-                delay(btcInterval * 60_000L)
-
-                // Run Forex/Commodities scan only if FX interval has passed
-                // We track last FX scan time to avoid running too frequently
-                val lastFxScan = prefs.getLong("last_fx_scan", 0)
-                val now = System.currentTimeMillis()
-                if (now - lastFxScan >= fxInterval * 60_000L) {
-                    BtcScanEngine.runOnce(applicationContext, listOf(Asset.XAUUSD, Asset.EURUSD))
-                    prefs.edit().putLong("last_fx_scan", now).apply()
-                    refreshNotification()
-                }
-
-                // Schedule next alarm based on BTC interval (shorter one)
+                val interval = intervalMinutes(applicationContext)
+                BtcScanEngine.runOnce(applicationContext, Asset.entries)
                 scheduleNextAlarm(applicationContext)
-                delay(btcInterval * 60_000L)
+                refreshNotification()
+                delay(interval * 60_000L)
             }
         }
     }
@@ -112,13 +92,11 @@ class BtcScannerService : Service() {
             this, 0, launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val price = prefs.getString("asset_BTCUSDT_price", "—") ?: "—"
-        val btcInterval = prefs.getInt("btc_interval_minutes", 3)
-        val fxInterval = prefs.getInt("fx_interval_minutes", 15)
+        val interval = intervalMinutes(this)
         return NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("SmartTrade Hub • 24/7 scanning")
-            .setContentText("BTC every ${btcInterval}min • Forex/Commodities every ${fxInterval}min")
+            .setContentText("BTC, Gold & EUR every ${interval}min")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -142,6 +120,9 @@ class BtcScannerService : Service() {
         private const val FOREGROUND_ID = 1002
         private const val ALARM_REQUEST_CODE = 42
 
+        fun intervalMinutes(context: Context): Int =
+            BtcScanEngine.prefs(context).getInt("interval_minutes", 15).coerceIn(5, 60)
+
         fun start(context: Context) {
             val intent = Intent(context, BtcScannerService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -159,10 +140,7 @@ class BtcScannerService : Service() {
         }
 
         fun scheduleNextAlarm(context: Context) {
-            val prefs = BtcScanEngine.prefs(context)
-            val btcInterval = prefs.getInt("btc_interval_minutes", 3).coerceIn(2, 5)
-            val fxInterval = prefs.getInt("fx_interval_minutes", 15).coerceIn(5, 60)
-            val minutes = minOf(btcInterval, fxInterval)
+            val minutes = intervalMinutes(context)
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val at = System.currentTimeMillis() + minutes * 60_000L
             try {

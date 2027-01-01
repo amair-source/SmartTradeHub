@@ -6,7 +6,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class Candle(val high: Double, val low: Double, val close: Double, val volume: Double)
+data class Candle(
+    val high: Double,
+    val low: Double,
+    val close: Double,
+    val volume: Double,
+    val openTime: Long = 0L
+)
 
 data class Signal(
     val direction: String,
@@ -59,7 +65,13 @@ object MarketClient {
         val rows = JSONArray(body)
         val candles = (0 until rows.length()).map { index ->
             val row = rows.getJSONArray(index)
-            Candle(row.getDouble(2), row.getDouble(3), row.getDouble(4), row.getDouble(5))
+            Candle(
+                high = row.getDouble(2),
+                low = row.getDouble(3),
+                close = row.getDouble(4),
+                volume = row.getDouble(5),
+                openTime = row.optLong(0, 0L)
+            )
         }
         return Pair(candles, "OK")
     }
@@ -88,15 +100,20 @@ object MarketClient {
         val candles = ArrayList<Candle>(values.length())
         for (i in values.length() - 1 downTo 0) {
             val row = values.getJSONObject(i)
+            val high = row.optString("high").toDoubleOrNull() ?: continue
+            val low = row.optString("low").toDoubleOrNull() ?: continue
+            val close = row.optString("close").toDoubleOrNull() ?: continue
+            if (high <= 0.0 || low <= 0.0 || close <= 0.0) continue
             candles.add(
                 Candle(
-                    row.optString("high").toDoubleOrNull() ?: 0.0,
-                    row.optString("low").toDoubleOrNull() ?: 0.0,
-                    row.optString("close").toDoubleOrNull() ?: 0.0,
-                    row.optString("volume").toDoubleOrNull() ?: 0.0
+                    high = high,
+                    low = low,
+                    close = close,
+                    volume = row.optString("volume").toDoubleOrNull() ?: 0.0
                 )
             )
         }
+        if (candles.isEmpty()) return Pair(emptyList(), "No valid candles returned")
         return Pair(candles, "OK")
     }
 }

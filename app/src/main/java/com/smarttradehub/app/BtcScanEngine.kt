@@ -29,10 +29,17 @@ data class AssetUiState(
 object BtcScanEngine {
     const val PREFS = "scanner"
     const val CHANNEL_SIGNALS = "btc_signals"
+    private const val DEFAULT_DETAIL = "Monitoring Fib 61.8% + VWAP + EMA 8/21"
 
     fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /**
+     * Runs one full scan for [assets] and persists everything to SharedPreferences.
+     * Synchronized so the foreground service, alarm receiver and WorkManager fallback
+     * can never scan at the same time and double-insert/double-notify.
+     */
+    @Synchronized
     fun runOnce(context: Context, assets: List<Asset> = Asset.entries): Boolean {
         val app = context.applicationContext
         val prefs = prefs(app)
@@ -43,6 +50,17 @@ object BtcScanEngine {
         val emaSlow = prefs.getInt("ema_slow", 21)
         val slAtr = prefs.getString("sl_atr", "1.5")?.toDoubleOrNull() ?: 1.5
         val tpAtr = prefs.getString("tp_atr", "3.0")?.toDoubleOrNull() ?: 3.0
+
+        val enabledIds = prefs.getString("enabled_strategies", "fib_vwap_ema")!!
+            .split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        val params = StrategyParams(
+            fibWindow = fibWindow,
+            vwapPeriod = vwapPeriod,
+            emaFastPeriod = emaFast,
+            emaSlowPeriod = emaSlow,
+            stopAtrMultiplier = slAtr,
+            targetAtrMultiplier = tpAtr
+        )
 
         val snapshots = runBlocking {
             assets.map { asset ->
@@ -67,17 +85,6 @@ object BtcScanEngine {
                                 error = fetchStatus
                             )
                         } else {
-                            val enabledIds = prefs.getString("enabled_strategies", "fib_vwap_ema")!!
-                                .split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
-                                .ifEmpty { setOf("fib_vwap_ema") }
-                            val params = StrategyParams(
-                                fibWindow = fibWindow,
-                                vwapPeriod = vwapPeriod,
-                                emaFastPeriod = emaFast,
-                                emaSlowPeriod = emaSlow,
-                                stopAtrMultiplier = slAtr,
-                                targetAtrMultiplier = tpAtr
-                            )
                             val (signal, strategyName) = Strategies.analyzeAll(candles, enabledIds, params)
                             BtcAnalyzer.buildSnapshot(
                                 asset = asset,
@@ -116,8 +123,9 @@ object BtcScanEngine {
             }.awaitAll()
         }
 
-        val now = System.currentTimeMillis().toString()
-        val editor = prefs.edit().putString("lastScan", now)
+        val now = System.currentTimeMillis()
+        val nowText = now.toString()
+        val editor = prefs.edit().putString("lastScan", nowText)
         val historyStore = TradeHistoryStore(app)
         var anyOk = false
 
@@ -134,7 +142,7 @@ object BtcScanEngine {
                 editor.putString("${prefix}ema_fast", fmt(snap.emaFast, snap.asset.priceDecimals))
                 editor.putString("${prefix}ema_slow", fmt(snap.emaSlow, snap.asset.priceDecimals))
                 editor.putString("${prefix}fib618", fmt(snap.fib618, snap.asset.priceDecimals))
-                editor.putString("${prefix}scan_time", now)
+                editor.putString("${prefix}scan_time", nowText)
 
                 if (snap.asset == Asset.BTCUSDT) {
                     editor.putString("lastPrice", priceStr)
@@ -144,21 +152,26 @@ object BtcScanEngine {
 
                 val sig = snap.signal
                 if (sig != null) {
-                    val detail = "Entry ${fmt(sig.entry, snap.asset.priceDecimals)}  •  SL ${fmt(sig.stopLoss, snap.asset.priceDecimals)}  •  TP ${fmt(sig.takeProfit, snap.asset.priceDecimals)}\nConf ${(sig.confidence * 100).toInt()}%  •  RSI ${String.format(Locale.US, "%.1f", sig.rsi)}  •  Fixed SL/TP"
-                    val dedupeKey = "${snap.asset.id}:${sig.direction}:${fmt(sig.entry, snap.asset.priceDecimals)}"
-                    // Simplified deduplication for testing
-val lastAlert = prefs.getString("${prefix}last_alert", "")
-if (true) { // Temporarily bypass dedupe for testing
+                    val strategyLabel = snap.strategyName.ifBlank { "Selected strategy" }
+                    val detail = "$strategyLabel\nEntry ${fmt(sig.entry, snap.asset.priceDecimals)}  •  SL ${fmt(sig.stopLoss, snap.asset.priceDecimals)}  •  TP ${fmt(sig.takeProfit, snap.asset.priceDecimals)}\nConf ${(sig.confidence * 100).toInt()}%  •  RSI ${String.format(Locale.US, "%.1f", sig.rsi)}  •  Fixed SL/TP"
+                    // One alert per asset/direction per 1h candle so repeated scans of the
+                    // same live candle don't spam notifications or duplicate history rows.
+                    val candleBucket = (snap.candles.lastOrNull()?.openTime?.takeIf { it > 0L } ?: now) / 3_600_000L
+                    val dedupeKey = "${snap.asset.id}:${sig.direction}:$candleBucket"
+
+                    editor.putString("${prefix}signal", sig.direction)
+                    editor.putString("${prefix}detail", detail)
+                    if (snap.asset == Asset.BTCUSDT) {
+                        editor.putString("lastSignal", sig.direction)
+                        editor.putString("lastSignalDetail", detail)
+                    }
+
+                    val lastAlert = prefs.getString("${prefix}last_alert", "") ?: ""
+                    if (dedupeKey != lastAlert) {
                         editor.putString("${prefix}last_alert", dedupeKey)
-                        editor.putString("${prefix}signal", sig.direction)
-                        editor.putString("${prefix}detail", detail)
-                        if (snap.asset == Asset.BTCUSDT) {
-                            editor.putString("lastSignal", sig.direction)
-                            editor.putString("lastSignalDetail", detail)
-                        }
                         historyStore.insert(
                             TradeRecord(
-                                timestamp = System.currentTimeMillis(),
+                                timestamp = now,
                                 assetId = snap.asset.id,
                                 assetLabel = snap.asset.label,
                                 source = "APP",
@@ -168,20 +181,31 @@ if (true) { // Temporarily bypass dedupe for testing
                                 takeProfit = sig.takeProfit,
                                 confidence = sig.confidence,
                                 rsi = sig.rsi,
-                                notes = "${snap.strategyName.ifBlank { "Selected strategy" }} • Fixed SL/TP"
+                                notes = "$strategyLabel • Fixed SL/TP"
                             )
                         )
                         if (prefs.getBoolean("notifications_enabled", true)) {
-                            notifySignal(app, snap.asset, sig)
+                            notifySignal(app, snap.asset, sig, strategyLabel)
                         }
+                    }
+                } else {
+                    // No setup on this scan: clear any stale signal from an earlier scan.
+                    editor.putString("${prefix}signal", "NO SETUP")
+                    editor.putString("${prefix}detail", DEFAULT_DETAIL)
+                    if (snap.asset == Asset.BTCUSDT) {
+                        editor.putString("lastSignal", "NO SETUP")
+                        editor.putString("lastSignalDetail", DEFAULT_DETAIL)
                     }
                 }
             } else {
                 editor.putString("${prefix}status", snap.status)
                 editor.putString("${prefix}error", snap.error)
+                editor.putString("${prefix}signal", "NO SETUP")
+                editor.putString("${prefix}detail", DEFAULT_DETAIL)
                 if (snap.asset == Asset.BTCUSDT) {
                     editor.putString("lastStatus", snap.status)
                     editor.putString("lastError", snap.error)
+                    editor.putString("lastSignal", "NO SETUP")
                 }
             }
         }
@@ -204,7 +228,7 @@ if (true) { // Temporarily bypass dedupe for testing
                 emaSlow = prefs.getString("${p}ema_slow", "—") ?: "—",
                 fib618 = prefs.getString("${p}fib618", "—") ?: "—",
                 signal = prefs.getString("${p}signal", "NO SETUP") ?: "NO SETUP",
-                signalDetail = prefs.getString("${p}detail", "Monitoring Fib 61.8% + VWAP + EMA 8/21") ?: "Monitoring Fib 61.8% + VWAP + EMA 8/21",
+                signalDetail = prefs.getString("${p}detail", DEFAULT_DETAIL) ?: DEFAULT_DETAIL,
                 lastScan = prefs.getString("${p}scan_time", "—") ?: "—"
             )
         }
@@ -223,7 +247,7 @@ if (true) { // Temporarily bypass dedupe for testing
     fun fmt(value: Double, decimals: Int = 2): String =
         String.format(Locale.US, "%.${decimals}f", value)
 
-    private fun notifySignal(context: Context, asset: Asset, signal: Signal) {
+    private fun notifySignal(context: Context, asset: Asset, signal: Signal, strategyName: String) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -238,7 +262,7 @@ if (true) { // Temporarily bypass dedupe for testing
             .setContentText(text)
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "Fib 61.8% + VWAP + EMA 8/21 (Fixed SL/TP)\n$text\nConfidence ${(signal.confidence * 100).toInt()}%  •  RSI ${String.format(Locale.US, "%.1f", signal.rsi)}"
+                    "$strategyName (Fixed SL/TP)\n$text\nConfidence ${(signal.confidence * 100).toInt()}%  •  RSI ${String.format(Locale.US, "%.1f", signal.rsi)}"
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)

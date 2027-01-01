@@ -13,9 +13,12 @@ class ChatHistoryStore(context: Context) : SQLiteOpenHelper(context, "chat_sessi
         db.execSQL("CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, timestamp INTEGER)")
         db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sessionId INTEGER, role TEXT, text TEXT, provider TEXT, timestamp INTEGER)")
     }
+
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
-        db.execSQL("DROP TABLE IF EXISTS messages"); db.execSQL("DROP TABLE IF EXISTS sessions")
-        onCreate(db)
+        if (old < 2) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, timestamp INTEGER)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sessionId INTEGER, role TEXT, text TEXT, provider TEXT, timestamp INTEGER)")
+        }
     }
 
     fun createSession(title: String): Long {
@@ -41,9 +44,15 @@ class ChatHistoryStore(context: Context) : SQLiteOpenHelper(context, "chat_sessi
 
     fun getMessages(sessionId: Long): List<ChatMessagePersistent> {
         val list = mutableListOf<ChatMessagePersistent>()
-        readableDatabase.rawQuery("SELECT * FROM messages WHERE sessionId = ? ORDER BY timestamp ASC", arrayOf(sessionId.toString())).use { c ->
+        readableDatabase.rawQuery("SELECT * FROM messages WHERE sessionId = ? ORDER BY timestamp ASC, id ASC", arrayOf(sessionId.toString())).use { c ->
             while (c.moveToNext()) list.add(ChatMessagePersistent(c.getInt(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4), c.getLong(5)))
         }
         return list
+    }
+
+    fun deleteSession(sessionId: Long) {
+        val db = writableDatabase
+        db.delete("messages", "sessionId = ?", arrayOf(sessionId.toString()))
+        db.delete("sessions", "id = ?", arrayOf(sessionId.toString()))
     }
 }
