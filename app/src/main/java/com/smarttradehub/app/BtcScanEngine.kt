@@ -154,9 +154,9 @@ object BtcScanEngine {
                 if (sig != null) {
                     val strategyLabel = snap.strategyName.ifBlank { "Selected strategy" }
                     val detail = "$strategyLabel\nEntry ${fmt(sig.entry, snap.asset.priceDecimals)}  •  SL ${fmt(sig.stopLoss, snap.asset.priceDecimals)}  •  TP ${fmt(sig.takeProfit, snap.asset.priceDecimals)}\nConf ${(sig.confidence * 100).toInt()}%  •  RSI ${String.format(Locale.US, "%.1f", sig.rsi)}  •  Fixed SL/TP"
-                    // One alert per asset/direction per 1h candle so repeated scans of the
+                    // One alert per asset/direction per 1m candle so repeated scans of the
                     // same live candle don't spam notifications or duplicate history rows.
-                    val candleBucket = (snap.candles.lastOrNull()?.openTime?.takeIf { it > 0L } ?: now) / 3_600_000L
+                    val candleBucket = (snap.candles.lastOrNull()?.openTime?.takeIf { it > 0L } ?: now) / 60_000L
                     val dedupeKey = "${snap.asset.id}:${sig.direction}:$candleBucket"
 
                     editor.putString("${prefix}signal", sig.direction)

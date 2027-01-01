@@ -14,11 +14,11 @@ class CoreLogicTest {
         val candles = ArrayList<Candle>(100)
         for (i in 0 until 99) {
             val close = 1000.0 - i * 0.5
-            candles.add(Candle(high = close + 0.8, low = close - 0.8, close = close, volume = 100.0, openTime = i * 3_600_000L))
+            candles.add(Candle(high = close + 0.8, low = close - 0.8, close = close, volume = 100.0, openTime = i * 60_000L))
         }
         val prev = candles.last().close
         val close = prev + 25.0
-        candles.add(Candle(high = close + 0.5, low = prev - 0.2, close = close, volume = 250.0, openTime = 99 * 3_600_000L))
+        candles.add(Candle(high = close + 0.5, low = prev - 0.2, close = close, volume = 250.0, openTime = 99 * 60_000L))
         return candles
     }
 

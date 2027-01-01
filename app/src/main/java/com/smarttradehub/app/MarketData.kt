@@ -42,6 +42,9 @@ data class MarketSnapshot(
 )
 
 object MarketClient {
+    const val CANDLE_INTERVAL = "1m"
+    const val CANDLE_LIMIT = 200
+
     fun fetch(asset: Asset, apiKey: String): Pair<List<Candle>, String> {
         return when (asset.source) {
             "BINANCE" -> fetchBinance(asset.binanceSymbol)
@@ -50,7 +53,7 @@ object MarketClient {
     }
 
     private fun fetchBinance(symbol: String): Pair<List<Candle>, String> {
-        val url = URL("https://api.binance.com/api/v3/klines?symbol=$symbol&interval=1h&limit=100")
+        val url = URL("https://api.binance.com/api/v3/klines?symbol=$symbol&interval=$CANDLE_INTERVAL&limit=$CANDLE_LIMIT")
         val connection = url.openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
         connection.readTimeout = 15000
@@ -79,7 +82,7 @@ object MarketClient {
     private fun fetchTwelveData(symbol: String, apiKey: String): Pair<List<Candle>, String> {
         if (apiKey.isBlank()) return Pair(emptyList(), "Missing TwelveData API key")
         val encoded = URLEncoder.encode(symbol, "UTF-8")
-        val url = URL("https://api.twelvedata.com/time_series?symbol=$encoded&interval=1h&outputsize=100&apikey=$apiKey")
+        val url = URL("https://api.twelvedata.com/time_series?symbol=$encoded&interval=$CANDLE_INTERVAL&outputsize=$CANDLE_LIMIT&apikey=$apiKey")
         val connection = url.openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
         connection.readTimeout = 15000

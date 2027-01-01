@@ -375,7 +375,7 @@ private fun DashboardTab(
             }
         }
 
-        Text("Live Asset Feeds (Parallel 1H)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Text("Live Asset Feeds (Parallel 1M • 200 candles)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
 
         assetStates.forEach { state ->
             AssetCard(state = state, shimmerShift = shimmerShift)
